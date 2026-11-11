@@ -185,8 +185,10 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
         case isVisible
         /// The node's punctual light: linear color, intensity, range, and spot cone angles in radians.
         case lightColor, lightIntensity, lightRange, spotInnerConeAngle, spotOuterConeAngle
-        /// One component of a vector or color property, keying a number, like the
-        /// `.position[x]` and `.scale[2]` binding paths of Three.js. Components 0 to 2
+        /// One component of a vector or color property, keying a number. It is the native
+        /// meaning of a `.position[x]` or `.scale[2]` track name. Three.js itself sets an own
+        /// property named "2" on the vector for a numeric index and changes no component, so this
+        /// departs from it on purpose. Components 0 to 2
         /// of `translation`, `scale` and `lightColor`, and 0 to 3 of `materialParameters`.
         /// Rotations take no components, because a single-component write cannot keep
         /// a quaternion at unit length; animate `rotation` as a whole. A component track

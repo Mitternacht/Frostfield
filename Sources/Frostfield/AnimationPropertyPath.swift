@@ -146,6 +146,7 @@ extension AnimationProperty {
             guard let key = parsed.objectIndex else { throw PathError.missingIndex("bones") }
             let skeleton = try resolver.skeleton(of: owner)
             guard let index = skeleton.boneIndex(named: key)
+                    ?? skeleton.bones.firstIndex(where: { Self.sanitizeNodeName($0.name) == key })
                     ?? Self.integerIndex(key).flatMap({ skeleton.bones.indices.contains($0) ? $0 : nil }) else {
                 throw PathError.unknownBone(key)
             }

@@ -12,6 +12,21 @@ struct AnimationPropertyPathTests {
         SceneGraph(roots: roots, camera: try PerspectiveCamera(verticalFieldOfView: 1, near: 0.1, far: 100))
     }
 
+    private func expectInvalidComponent(
+        _ body: () throws -> Void,
+        fileID: String = #fileID, filePath: String = #filePath, line: Int = #line, column: Int = #column
+    ) {
+        let sourceLocation = SourceLocation(fileID: fileID, filePath: filePath, line: line, column: column)
+        do {
+            try body()
+            Issue.record("Expected AnimationTrack.Failure.invalidComponent but nothing was thrown.", sourceLocation: sourceLocation)
+        } catch let AnimationTrack.Failure.invalidComponent {
+            // The expected failure.
+        } catch {
+            Issue.record("Expected invalidComponent but got \(error).", sourceLocation: sourceLocation)
+        }
+    }
+
     private func played(_ clip: AnimationClip, at time: Double, weight: Float = 1) throws -> AnimationMixer {
         var mixer = AnimationMixer()
         let action = try mixer.addAction(for: clip, weight: weight)
@@ -174,16 +189,16 @@ struct AnimationPropertyPathTests {
         }
         _ = try track(.node(node, .component(.translation, 2)))
         _ = try track(.node(node, .component(.materialParameters, 3)))
-        #expect(throws: AnimationTrack.Failure.self) { try track(.node(node, .component(.translation, 3))) }
-        #expect(throws: AnimationTrack.Failure.self) { try track(.node(node, .component(.translation, -1))) }
-        #expect(throws: AnimationTrack.Failure.self) { try track(.node(node, .component(.rotation, 0))) }
-        #expect(throws: AnimationTrack.Failure.self) { try track(.node(node, .component(.lightIntensity, 0))) }
-        #expect(throws: AnimationTrack.Failure.self) { try track(.node(node, .component(.component(.scale, 0), 0))) }
+        expectInvalidComponent { try track(.node(node, .component(.translation, 3))) }
+        expectInvalidComponent { try track(.node(node, .component(.translation, -1))) }
+        expectInvalidComponent { try track(.node(node, .component(.rotation, 0))) }
+        expectInvalidComponent { try track(.node(node, .component(.lightIntensity, 0))) }
+        expectInvalidComponent { try track(.node(node, .component(.component(.scale, 0), 0))) }
         let live = try #require(PhysicallyBasedMaterial().withLiveFactors().liveFactors)
         _ = try track(.material(live, .component(.baseColorFactor, 3)))
-        #expect(throws: AnimationTrack.Failure.self) { try track(.material(live, .component(.baseColorFactor, 4))) }
-        #expect(throws: AnimationTrack.Failure.self) { try track(.material(live, .component(.roughness, 0))) }
-        #expect(throws: AnimationTrack.Failure.self) { try track(.material(live, .component(.textureOffset(.baseColor), 2))) }
+        expectInvalidComponent { try track(.material(live, .component(.baseColorFactor, 4))) }
+        expectInvalidComponent { try track(.material(live, .component(.roughness, 0))) }
+        expectInvalidComponent { try track(.material(live, .component(.textureOffset(.baseColor), 2))) }
         // A component takes numbers, not vectors.
         #expect(throws: AnimationTrack.Failure.self) {
             try AnimationTrack(property: .node(node, .component(.scale, 1)), times: [0], values: [.vector3(.zero)])
@@ -470,6 +485,46 @@ struct AnimationPropertyPathTests {
         try mixer.applyLiveProperties()
         #expect(skin.current == skin.rest)
         #expect(cloth.current == cloth.rest)
+    }
+
+    @Test
+    func `A stopped component track leaves the animated whole factor in charge`() throws {
+        let (skin, _, _) = try makeSlots()
+        let whole = AnimationProperty.material(skin, .baseColorFactor)
+        let alpha = AnimationProperty.material(skin, .component(.baseColorFactor, 3))
+        var mixer = AnimationMixer()
+        let wholeAction = try mixer.addAction(for: AnimationClip(tracks: [
+            AnimationTrack(property: whole, times: [0, 1], values: [.vector4(SIMD4(0, 0, 0, 0)), .vector4(SIMD4(1, 1, 1, 1))]),
+        ]))
+        let alphaAction = try mixer.addAction(for: AnimationClip(tracks: [
+            .number(alpha, times: [0], values: [0.25]),
+        ]))
+        try mixer.play(wholeAction)
+        try mixer.update(deltaTime: 0.5)
+        try mixer.applyLiveProperties()
+        // The alpha action never played, so the animated whole factor keeps its own alpha.
+        #expect(skin.current.baseColorFactor == SIMD4(0.5, 0.5, 0.5, 0.5))
+
+        // Once it plays, the component applies on top of the whole factor.
+        try mixer.play(alphaAction)
+        try mixer.applyLiveProperties()
+        #expect(skin.current.baseColorFactor == SIMD4(0.5, 0.5, 0.5, 0.25))
+
+        // Stopping it again hands the alpha back to the whole factor.
+        try mixer.stop(alphaAction)
+        try mixer.applyLiveProperties()
+        #expect(skin.current.baseColorFactor == SIMD4(0.5, 0.5, 0.5, 0.5))
+
+        // Without any whole-factor track, a stopped component returns to rest.
+        try skin.set(skin.rest)
+        var alone = AnimationMixer()
+        let only = try alone.addAction(for: AnimationClip(tracks: [.number(alpha, times: [0], values: [0.25])]))
+        try alone.play(only)
+        try alone.applyLiveProperties()
+        #expect(skin.current.baseColorFactor.w == 0.25)
+        try alone.stop(only)
+        try alone.applyLiveProperties()
+        #expect(skin.current == skin.rest)
     }
 
     @Test

@@ -147,16 +147,21 @@ Every unsupported path throws a `PathError` and nothing is skipped:
   Uniform properties have no components.
 - **UUIDs.** A node ID in UUID text resolves only for IDs in `nodes` or the default node.
 - **Regular expression.** The grammar uses r187's expression through
-  `NSRegularExpression` with `\z` for the end of input. The only known difference is
-  that ICU treats U+0085 as a line terminator inside a bracketed index.
+  `NSRegularExpression` with `\z` for the end of input. ICU's `.` also excludes U+000B,
+  U+000C and U+0085, which JavaScript's `.` matches, so a bracketed index containing one of
+  them parses in r187 and fails here. r187's own test vectors contain none of them.
+  `.bones[name]` also accepts a sanitized bone name, like `Name.position` does.
 
 ## Verification
 
-Both runs set `MTL_DEBUG_LAYER=1` (the simulator run also set `SIMCTL_CHILD_MTL_DEBUG_LAYER=1`); the logs do not echo whether the layer was active. Xcode MCP could not open
+Both runs set `MTL_DEBUG_LAYER=1` (the simulator run also set `SIMCTL_CHILD_MTL_DEBUG_LAYER=1`),
+but the variable did not reach the test process: a test in the whole-package Mac run printed
+`MTL_DEBUG_LAYER=unset`. The only evidence of Metal API Validation is the banner `xcodebuild` prints at
+the top of every log. Xcode MCP could not open
 the package (`Files of type 'Swift Source' cannot be opened outside of a workspace`),
 so the runs used `xcodebuild` from Xcode 27.2.
 
-New tests: `SkeletonTests` (9) and `AnimationPropertyPathTests` (16).
+New tests: `SkeletonTests` (9) and `AnimationPropertyPathTests` (17). Review found that a component track of a stopped action reset the animated value of its whole-factor track in `applyLiveProperties`. A guard now skips it, and a test covers it. With the guard removed on purpose, that test failed at three expectations.
 
 - `AnimationPropertyPathTests` uses all 18 `parseTrackName` vectors of the r187
   unit tests and all 5 `sanitizeNodeName` vectors, plus a tab and a no-break
@@ -188,9 +193,9 @@ New tests: `SkeletonTests` (9) and `AnimationPropertyPathTests` (16).
 
 | Destination | Suites | Result |
 | --- | --- | --- |
-| macOS | `SkeletonTests`, `AnimationPropertyPathTests`, `AnimationBindingTests`, `AnimationMixerTests`, `AnimationTrackTests`, `AnimationObjectGroupTests`, `AnimationRetargetTests`, `PreparedGLTFSceneTests`, `GLTFSkinTests`, `MeshSkinTests`, `ComputeSkinningTests`, `SceneAnimationTests`, `SceneArchiveAnimationTests`, `GLTFAnimationTests`, `KHRAnimationPointerTests`, `ProceduralAnimationTests` | `Test run with 100 tests in 16 suites passed`, `** TEST SUCCEEDED **` |
-| iPad Pro (M5) simulator | the same suites | `Test run with 100 tests in 16 suites passed`, `** TEST SUCCEEDED **` |
-| macOS, whole `Frostfield-Package` scheme | every suite | `Test run with 2208 tests in 428 suites passed` and `Test run with 6 tests in 2 suites passed`, `** TEST SUCCEEDED **` |
+| macOS | `SkeletonTests`, `AnimationPropertyPathTests`, `AnimationBindingTests`, `AnimationMixerTests`, `AnimationTrackTests`, `AnimationObjectGroupTests`, `AnimationRetargetTests`, `PreparedGLTFSceneTests`, `GLTFSkinTests`, `MeshSkinTests`, `ComputeSkinningTests`, `SceneAnimationTests`, `SceneArchiveAnimationTests`, `GLTFAnimationTests`, `KHRAnimationPointerTests`, `ProceduralAnimationTests` | `Test run with 101 tests in 16 suites passed`, `** TEST SUCCEEDED **` |
+| iPad Pro (M5) simulator | the same suites | `Test run with 101 tests in 16 suites passed`, `** TEST SUCCEEDED **` |
+| macOS, whole `Frostfield-Package` scheme | every suite | `Test run with 2209 tests in 428 suites passed` and `Test run with 6 tests in 2 suites passed`, `** TEST SUCCEEDED **` |
 
 Logs: `animation-gaps-mac-run3.log`, `animation-gaps-ipad-run1.log`,
 `animation-gaps-mac-full.log` and `animation-gaps-mac-mutation.log` under

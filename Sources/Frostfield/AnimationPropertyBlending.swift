@@ -207,6 +207,11 @@ extension AnimationMixer {
             let wholeFactors = properties.filter { if case .component = $0 { false } else { true } }
             let components = properties.filter { if case .component = $0 { true } else { false } }
             for factor in wholeFactors + components {
+                // A component whose action is not playing leaves the animated whole factor it belongs to
+                // in charge. Without a whole-factor track it returns to rest like any stopped property.
+                if case .component(let base, _) = factor, blends[.material(live, factor)] == nil, wholeFactors.contains(base) {
+                    continue
+                }
                 guard let rest = live.rest.value(of: factor) else {
                     throw PhysicallyBasedMaterial.LiveFactors.Failure.missingFactor(factor)
                 }
