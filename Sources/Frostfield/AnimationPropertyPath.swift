@@ -87,8 +87,8 @@ extension AnimationProperty {
     /// `"Face.morphTargetInfluences[smile]"`, `"Face.morphTargetInfluences[2]"`, `"Lamp.intensity"` or
     /// `".position"` with a default node.
     ///
-    /// The grammar is that of `PropertyBinding.parseTrackName`, `nodeName.objectName[objectIndex].
-    /// propertyName[propertyIndex]`; see `parseTrackName(_:)`.
+    /// The grammar is that of `PropertyBinding.parseTrackName`; see `parseTrackName(_:)` for the form
+    /// `nodeName.objectName[objectIndex].propertyName[propertyIndex]`.
     ///
     /// **Nodes.** A node name resolves, like `PropertyBinding.findNode`, to the default node for an empty
     /// name, `.` or the default node's own name; then to the first bone of the default node's skeleton with
