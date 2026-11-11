@@ -19,12 +19,17 @@ public struct PreparedGLTFScene {
     public let materialFactors: [Int: PhysicallyBasedMaterial.LiveFactors]
     /// The graph nodes carrying each imported light definition, keyed by glTF light index.
     public let lightNodeIDs: [Int: [UUID]]
+    /// The skeleton of every skin that a drawn node of the scene uses, keyed by glTF skin index. Its bones
+    /// name the joint nodes and carry the inverse bind matrices that `posing(_:)` builds palettes from.
+    public let skeletons: [Int: Skeleton]
 
     private let roots: [SceneNode]
     private let animations: [Int: GLTFAnimationClip]
     private let cameraNodes: [Int: GLTFScene.Camera]
     private let depthMode: MeshDepthMode
     private let skinnedInstances: [SkinInstance]
+    /// The glTF skin index of every skinned source node, keyed by the node's ID.
+    private let nodeSkins: [UUID: Int]
     /// The draw nodes of every primitive of a morphed source node, keyed by its ID.
     private let morphDrawIDs: [UUID: [UUID]]
     /// Every imported material's source index, drawn or not.
@@ -37,8 +42,7 @@ public struct PreparedGLTFScene {
 
     private struct SkinInstance {
         let drawIDs: [UUID]
-        let jointIDs: [UUID]
-        let inverseBindMatrices: [simd_float4x4]
+        let skeleton: Skeleton
     }
 
     /// Prepares one renderer per unique source mesh, primitive, and skin.
@@ -99,6 +103,8 @@ public struct PreparedGLTFScene {
         var sourceNodes: [Int: SceneNode] = [:]
         var skinnedRoots: [SceneNode] = []
         var instances: [SkinInstance] = []
+        var skeletons: [Int: Skeleton] = [:]
+        var nodeSkins: [UUID: Int] = [:]
         var restWeights: [UUID: [Float]] = [:]
         var morphDraws: [UUID: [UUID]] = [:]
         var remaining = 1_000_000 - scene.nodes.count
@@ -180,13 +186,16 @@ public struct PreparedGLTFScene {
                     restWeights[id] = rest
                     morphDraws[id] = drawNodes.map(\.id)
                 }
-                let jointIDs = try skin.jointNodeIndices.map { index in
-                    guard let id = ids[index] else { throw Failure.missingSourceNode(index) }
-                    return id
+                for index in skin.jointNodeIndices where ids[index] == nil { throw Failure.missingSourceNode(index) }
+                let skeleton: Skeleton
+                if let existing = skeletons[skin.sourceIndex] {
+                    skeleton = existing
+                } else {
+                    skeleton = try Skeleton(skin: skin, in: scene, nodeIDs: ids)
+                    skeletons[skin.sourceIndex] = skeleton
                 }
-                instances.append(SkinInstance(
-                    drawIDs: drawNodes.map(\.id), jointIDs: jointIDs, inverseBindMatrices: skin.inverseBindMatrices
-                ))
+                nodeSkins[id] = skin.sourceIndex
+                instances.append(SkinInstance(drawIDs: drawNodes.map(\.id), skeleton: skeleton))
             } else if let instances = node.instances, let first = renderers.first {
                 graphNode.children = instances.map { transform in
                     var instance = primitiveNode(first)
@@ -214,6 +223,8 @@ public struct PreparedGLTFScene {
         })
         self.depthMode = depthMode
         skinnedInstances = instances
+        self.skeletons = skeletons
+        self.nodeSkins = nodeSkins
         restMorphWeights = restWeights
         morphDrawIDs = morphDraws
         materialFactors = materials.compactMapValues(\.liveFactors)
@@ -251,11 +262,10 @@ public struct PreparedGLTFScene {
             (cloneID($0.key), $0.value.map(cloneID))
         })
         skinnedInstances = source.skinnedInstances.map { instance in
-            SkinInstance(
-                drawIDs: instance.drawIDs.map(cloneID), jointIDs: instance.jointIDs.map(cloneID),
-                inverseBindMatrices: instance.inverseBindMatrices
-            )
+            SkinInstance(drawIDs: instance.drawIDs.map(cloneID), skeleton: instance.skeleton.mappingJointIDs(cloneID))
         }
+        skeletons = source.skeletons.mapValues { $0.mappingJointIDs(cloneID) }
+        nodeSkins = Dictionary(uniqueKeysWithValues: source.nodeSkins.map { (cloneID($0.key), $0.value) })
         lightNodeIDs = source.lightNodeIDs.mapValues { $0.map(cloneID) }
         animations = source.animations
         cameraNodes = source.cameraNodes
@@ -294,6 +304,13 @@ public struct PreparedGLTFScene {
         return try posing(graph)
     }
 
+    /// The skeleton that a skinned source node draws with, keyed by its ID in `nodeIDs`, or nil for a
+    /// node without a skin. Use it to resolve `.bones[name]` binding paths with
+    /// `AnimationProperty(path:nodes:defaultNode:morphTargetNames:skeletons:materials:)`.
+    public func skeleton(forNode id: UUID) -> Skeleton? {
+        nodeSkins[id].flatMap { skeletons[$0] }
+    }
+
     /// Recomputes every skinned draw's joint palette from the node transforms in a
     /// graph built from this scene, such as the result of `AnimationMixer.apply(to:)`.
     /// Wrapping the roots in a common parent keeps the palettes valid.
@@ -306,13 +323,12 @@ public struct PreparedGLTFScene {
             guard let first = instance.drawIDs.first, let meshWorld = transforms[first] else {
                 throw Failure.missingSkinDraw
             }
-            let jointWorld = try instance.jointIDs.map { id in
-                guard let world = transforms[id] else { throw Failure.missingSkinDraw }
-                return world
+            let palette: JointPalette
+            do {
+                palette = try instance.skeleton.jointPalette(meshWorld: meshWorld, jointWorldTransforms: transforms)
+            } catch Skeleton.Failure.missingJoint {
+                throw Failure.missingSkinDraw
             }
-            let palette = try JointPalette(
-                meshWorld: meshWorld, jointWorld: jointWorld, inverseBindMatrices: instance.inverseBindMatrices
-            )
             for id in instance.drawIDs { palettes[id] = palette }
         }
 

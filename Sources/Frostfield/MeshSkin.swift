@@ -158,7 +158,7 @@ private func xyz(_ vector: SIMD4<Float>) -> SIMD3<Float> {
     SIMD3(vector.x, vector.y, vector.z)
 }
 
-private func affineInverse(_ matrix: simd_float4x4) -> simd_float4x4? {
+func affineInverse(_ matrix: simd_float4x4) -> simd_float4x4? {
     let (x, y, z, w) = matrix.columns
     guard x.w == 0, y.w == 0, z.w == 0, w.w == 1,
           [x, y, z, w].allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else {

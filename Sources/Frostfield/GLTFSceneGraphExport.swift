@@ -373,7 +373,7 @@ struct GLTFSceneGraphExport {
     /// Splits an affine instance matrix into TRS, as `GLTFMeshLoader` does for node matrices.
     /// A mirrored matrix gets a negative X scale. Nil for a sheared or projective matrix,
     /// which EXT_mesh_gpu_instancing cannot represent.
-    private static func decompose(_ matrix: simd_float4x4) -> SceneTransform? {
+    static func decompose(_ matrix: simd_float4x4) -> SceneTransform? {
         let (c0, c1, c2, c3) = matrix.columns
         guard c0.w == 0, c1.w == 0, c2.w == 0, c3.w == 1 else { return nil }
         func double(_ column: SIMD4<Float>) -> SIMD3<Double> { SIMD3(Double(column.x), Double(column.y), Double(column.z)) }
