@@ -117,6 +117,29 @@ public enum AnimationValue: Equatable, Sendable {
         default: nil
         }
     }
+
+    /// One component of a vector or color, or nil for another kind or an index outside it.
+    /// Quaternions have no components here: a lone component would leave them nonunit.
+    func component(at index: Int) -> Float? {
+        switch self {
+        case .vector2(let value): (0..<2).contains(index) ? value[index] : nil
+        case .vector3(let value), .color(let value): (0..<3).contains(index) ? value[index] : nil
+        case .vector4(let value): (0..<4).contains(index) ? value[index] : nil
+        default: nil
+        }
+    }
+
+    /// The value with one component replaced, or nil when `component(at:)` has none there.
+    func replacingComponent(at index: Int, with newValue: Float) -> AnimationValue? {
+        guard component(at: index) != nil else { return nil }
+        switch self {
+        case .vector2(var value): value[index] = newValue; return .vector2(value)
+        case .vector3(var value): value[index] = newValue; return .vector3(value)
+        case .color(var value): value[index] = newValue; return .color(value)
+        case .vector4(var value): value[index] = newValue; return .vector4(value)
+        default: return nil
+        }
+    }
 }
 
 /// What an animation track drives: a typed path to one property, like a Three.js
@@ -162,6 +185,22 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
         case isVisible
         /// The node's punctual light: linear color, intensity, range, and spot cone angles in radians.
         case lightColor, lightIntensity, lightRange, spotInnerConeAngle, spotOuterConeAngle
+        /// One component of a vector or color property, keying a number, like the
+        /// `.position[x]` and `.scale[2]` binding paths of Three.js. Components 0 to 2
+        /// of `translation`, `scale` and `lightColor`, and 0 to 3 of `materialParameters`.
+        /// Rotations take no components, because a single-component write cannot keep
+        /// a quaternion at unit length; animate `rotation` as a whole. A component track
+        /// applies after the whole-value tracks of the same property.
+        indirect case component(Node, Int)
+
+        /// The number of components the property exposes, or nil when it has none.
+        var componentCount: Int? {
+            switch self {
+            case .translation, .scale, .lightColor: 3
+            case .materialParameters: 4
+            default: nil
+            }
+        }
     }
 
     public enum Camera: String, Hashable, Sendable, Codable {
@@ -201,6 +240,32 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
         case specularColor, sheenColor
         /// Numbers.
         case sheenRoughness, iridescenceFactor, anisotropyStrength, anisotropyRotation
+        /// One component of a vector or color factor, keying a number: the alpha of
+        /// `baseColorFactor` is `.component(.baseColorFactor, 3)`, the Three.js
+        /// `material.opacity`. Components 0 to 1 of texture offsets and scales, 0 to 2 of
+        /// the RGB colors, and 0 to 3 of `baseColorFactor`. A component track applies
+        /// after the whole-factor tracks of the same material.
+        indirect case component(Material, Int)
+
+        /// The kind of value the factor holds.
+        public var valueKind: AnimationValue.Kind {
+            switch self {
+            case .baseColorFactor: .vector4
+            case .baseColorRGB, .emissiveFactor, .specularColor, .sheenColor: .color
+            case .textureOffset, .textureScale: .vector2
+            default: .number
+            }
+        }
+
+        /// The number of components the factor exposes, or nil when it has none.
+        var componentCount: Int? {
+            switch valueKind {
+            case .vector2: 2
+            case .vector3, .color: 3
+            case .vector4: 4
+            default: nil
+            }
+        }
     }
 
     public enum RigLight: String, Hashable, Sendable, Codable {
@@ -236,7 +301,7 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
             case .translation, .scale: .vector3
             case .rotation: .quaternion
             case .morphWeights: nil
-            case .morphWeight, .lightIntensity, .lightRange, .spotInnerConeAngle, .spotOuterConeAngle: .number
+            case .morphWeight, .lightIntensity, .lightRange, .spotInnerConeAngle, .spotOuterConeAngle, .component: .number
             case .materialParameters: .vector4
             case .castsShadow, .isVisible: .boolean
             case .lightColor: .color
@@ -258,13 +323,7 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
                 case .matrix3, .matrix4: nil
                 }
             }
-        case .material(_, let property):
-            switch property {
-            case .baseColorFactor: .vector4
-            case .baseColorRGB, .emissiveFactor, .specularColor, .sheenColor: .color
-            case .textureOffset, .textureScale: .vector2
-            default: .number
-            }
+        case .material(_, let property): property.valueKind
         case .rigLight(_, let property):
             switch property {
             case .position, .target: .vector3
@@ -355,84 +414,22 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
 }
 
 extension AnimationProperty {
-    /// Parses a Three.js-style binding path against named nodes, such as
-    /// `"Arm.quaternion"`, `"Face.morphTargetInfluences[smile]"`,
-    /// `"Face.morphTargetInfluences[2]"`, `"Lamp.intensity"` or `".position"` with a
-    /// default node. Node properties are `position`, `quaternion`, `scale`,
-    /// `morphTargetInfluences`, `castShadow`, `materialParameters`, and for lights
-    /// `color`, `intensity`, `distance` (range), `angle` (outer cone) and
-    /// `innerConeAngle`. As in Three.js, node names may contain dots, which split
-    /// at the last dot before the property, and a bracketed key may contain any
-    /// character, such as the Blender shape key `smile.L`. Morph target names
-    /// resolve through `morphTargetNames`, keyed by node name; with the default node
-    /// they resolve under `""` or under a name that `nodes` gives the default node.
-    /// Throws `PathError` for an unknown node, property or morph target name.
-    public init(
-        path: String, nodes: [String: UUID], defaultNode: UUID? = nil, morphTargetNames: [String: [String]] = [:]
-    ) throws {
-        // Node names cannot contain brackets, so the first one opens the property's key.
-        var head = Substring(path)
-        var key: String?
-        if let open = path.firstIndex(of: "[") {
-            guard path.last == "]", path.index(after: open) < path.index(before: path.endIndex) else {
-                throw PathError.malformed(path)
-            }
-            key = String(path[path.index(after: open)..<path.index(before: path.endIndex)])
-            head = path[..<open]
+    /// Why a component property cannot be animated, or nil when the property is not a
+    /// component or its component exists. `AnimationTrack` rejects the former.
+    var componentFailure: String? {
+        let base: (count: Int?, name: String, index: Int)
+        switch self {
+        case .node(_, .component(let inner, let index)):
+            if case .component = inner { return "components cannot nest" }
+            base = (inner.componentCount, "\(inner)", index)
+        case .material(_, .component(let inner, let index)):
+            if case .component = inner { return "components cannot nest" }
+            base = (inner.componentCount, "\(inner)", index)
+        default: return nil
         }
-        guard let dot = head.lastIndex(of: ".") else { throw PathError.malformed(path) }
-        let nodeName = String(head[..<dot])
-        let member = String(head[head.index(after: dot)...])
-        let id: UUID
-        if nodeName.isEmpty {
-            guard let defaultNode else { throw PathError.unknownNode(path) }
-            id = defaultNode
-        } else {
-            guard let named = nodes[nodeName] else { throw PathError.unknownNode(nodeName) }
-            id = named
+        guard let count = base.count else {
+            return base.name == "rotation" ? "a rotation takes no components; animate it as a whole" : "\(base.name) has no components"
         }
-
-        let property: Node
-        switch (member, key) {
-        case ("position", nil): property = .translation
-        case ("quaternion", nil): property = .rotation
-        case ("scale", nil): property = .scale
-        case ("morphTargetInfluences", nil): property = .morphWeights
-        case ("morphTargetInfluences", let key?):
-            let names = nodeName.isEmpty ? [""] + nodes.filter { $0.value == id }.map(\.key).sorted() : [nodeName]
-            if let index = Int(key), index >= 0 {
-                property = .morphWeight(index)
-            } else if let index = names.lazy.compactMap({ morphTargetNames[$0]?.firstIndex(of: key) }).first {
-                property = .morphWeight(index)
-            } else {
-                throw PathError.unknownMorphTarget(key)
-            }
-        case ("castShadow", nil): property = .castsShadow
-        case ("visible", nil): property = .isVisible
-        case ("materialParameters", nil): property = .materialParameters
-        case ("color", nil): property = .lightColor
-        case ("intensity", nil): property = .lightIntensity
-        case ("distance", nil): property = .lightRange
-        case ("angle", nil): property = .spotOuterConeAngle
-        case ("innerConeAngle", nil): property = .spotInnerConeAngle
-        default: throw PathError.unknownProperty(member)
-        }
-        self = .node(id, property)
-    }
-
-    public enum PathError: LocalizedError, Equatable {
-        case malformed(String)
-        case unknownNode(String)
-        case unknownProperty(String)
-        case unknownMorphTarget(String)
-
-        public var errorDescription: String? {
-            switch self {
-            case .malformed(let path): "The animation path \"\(path)\" needs the form node.property or node.property[key]."
-            case .unknownNode(let name): "The animation path names no known node \"\(name)\"."
-            case .unknownProperty(let name): "The animation path property \"\(name)\" is not animatable."
-            case .unknownMorphTarget(let name): "The animation path names no known morph target \"\(name)\"."
-            }
-        }
+        return (0..<count).contains(base.index) ? nil : "\(base.name) has components 0 to \(count - 1), not \(base.index)"
     }
 }

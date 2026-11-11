@@ -119,6 +119,8 @@ extension PhysicallyBasedMaterial {
             case .iridescenceFactor: iridescenceFactor.map { .number($0) }
             case .anisotropyStrength: anisotropyStrength.map { .number($0) }
             case .anisotropyRotation: anisotropyRotation.map { .number($0) }
+            case .component(let base, let index):
+                value(of: base)?.component(at: index).map { .number($0) }
             }
         }
 
@@ -170,6 +172,12 @@ extension PhysicallyBasedMaterial {
             case .iridescenceFactor: iridescenceFactor = try number()
             case .anisotropyStrength: anisotropyStrength = try number()
             case .anisotropyRotation: anisotropyRotation = try number()
+            case .component(let base, let index):
+                guard let current = self.value(of: base), let replacement = value.floatValue,
+                      let updated = current.replacingComponent(at: index, with: replacement) else {
+                    throw LiveFactors.Failure.valueKind(property)
+                }
+                try set(base, to: updated)
             }
         }
     }

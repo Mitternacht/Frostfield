@@ -151,7 +151,7 @@ struct ArchiveAnimationTargets {
                 guard count > 0, kind == .numbers(count: count) else { throw failure }
             case .morphWeight(let index):
                 guard (0..<count).contains(index) else { throw failure }
-            case .lightColor, .lightIntensity:
+            case .lightColor, .lightIntensity, .component(.lightColor, _):
                 guard node.light != nil else { throw failure }
             case .lightRange:
                 switch node.light?.kind {

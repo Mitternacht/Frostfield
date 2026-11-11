@@ -203,7 +203,10 @@ extension AnimationMixer {
                 if blends[.material(live, .baseColorRGB)] != nil { properties.append(.baseColorRGB) }
             }
             var factors = live.current
-            for factor in properties {
+            // A component track applies on top of the whole factor it belongs to.
+            let wholeFactors = properties.filter { if case .component = $0 { false } else { true } }
+            let components = properties.filter { if case .component = $0 { true } else { false } }
+            for factor in wholeFactors + components {
                 guard let rest = live.rest.value(of: factor) else {
                     throw PhysicallyBasedMaterial.LiveFactors.Failure.missingFactor(factor)
                 }
@@ -353,6 +356,20 @@ extension AnimationMixer {
         if let blend = entry(.materialParameters) {
             node.materialParameters = try blend.resolve(rest: .vector4(node.materialParameters)).vector4Value!
         }
+        // Component tracks apply on top of the whole-value tracks, which the mixer wrote already.
+        let components = entries.compactMap { entry -> (base: AnimationProperty.Node, index: Int, blend: PropertyBlend)? in
+            if case .component(let base, let index) = entry.0 { (base, index, entry.1) } else { nil }
+        }
+        for (base, index, blend) in components {
+            let field = AnimationProperty.Node.component(base, index)
+            if let reason = AnimationProperty.node(node.id, field).componentFailure { throw unanimatable(field, reason) }
+            switch base {
+            case .translation: node.transform.translation[index] = try number(blend, node.transform.translation[index])
+            case .scale: node.transform.scale[index] = try number(blend, node.transform.scale[index])
+            case .materialParameters: node.materialParameters[index] = try number(blend, node.materialParameters[index])
+            default: continue
+            }
+        }
         if let blend = entry(.castsShadow) {
             node.castsShadow = try blend.resolve(rest: .boolean(node.castsShadow)).booleanValue!
         }
@@ -361,14 +378,15 @@ extension AnimationMixer {
         }
 
         let lightFields: [AnimationProperty.Node] = [.lightColor, .lightIntensity, .lightRange, .spotInnerConeAngle, .spotOuterConeAngle]
-        guard lightFields.contains(where: { entry($0) != nil }) else { return }
-        guard let light = node.light else {
-            throw unanimatable(lightFields.first { entry($0) != nil }!, "the node has no light")
-        }
+        let colorComponents = components.filter { $0.base == .lightColor }
+        let componentField = colorComponents.first.map { AnimationProperty.Node.component($0.base, $0.index) }
+        guard let lightField = lightFields.first(where: { entry($0) != nil }) ?? componentField else { return }
+        guard let light = node.light else { throw unanimatable(lightField, "the node has no light") }
         var color = light.color
         var intensity = light.intensity
         var kind = light.kind
         if let blend = entry(.lightColor) { color = try blend.resolve(rest: .color(color)).vector3Value! }
+        for (_, index, blend) in colorComponents { color[index] = try number(blend, color[index]) }
         if let blend = entry(.lightIntensity) { intensity = try number(blend, intensity) }
         if let blend = entry(.lightRange) {
             switch kind {

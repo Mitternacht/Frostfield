@@ -52,6 +52,7 @@ public struct AnimationTrack {
         unitKeys: Bool, normalizeQuaternionKeys: Bool = true
     ) throws {
         if case .uniform(_, let name) = property, property.valueKind == nil { throw Failure.unknownUniform(name) }
+        if let reason = property.componentFailure { throw Failure.invalidComponent(property.description, reason) }
         guard !times.isEmpty else { throw Failure.emptyTrack(property.description) }
         for (index, time) in times.enumerated() {
             guard time.isFinite, time >= 0, index == 0 || time > times[index - 1] else {
@@ -438,6 +439,7 @@ public struct AnimationTrack {
         case mixedKinds(String)
         case incompatibleKind(String, AnimationValue.Kind)
         case unknownUniform(String)
+        case invalidComponent(String, String)
         case unsupportedInterpolation(String, Interpolation)
         case nonunitQuaternion(String, key: Int)
         case nonfiniteValue(String)
@@ -453,6 +455,7 @@ public struct AnimationTrack {
             case .mixedKinds(let property): "Every value of the \(property) track must have the same kind."
             case .incompatibleKind(let property, let kind): "The \(property) track cannot drive the property with \(kind) values."
             case .unknownUniform(let name): "The shader uniforms declare no value named \"\(name)\"."
+            case .invalidComponent(let property, let reason): "The \(property) track cannot animate a component: \(reason)."
             case .unsupportedInterpolation(let property, let mode):
                 "The \(property) track cannot use \(mode) interpolation for its value kind."
             case .nonunitQuaternion(let property, let key): "Quaternion key \(key) of the \(property) track is not unit length."
