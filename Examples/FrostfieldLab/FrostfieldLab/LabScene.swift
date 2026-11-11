@@ -97,6 +97,7 @@ enum LabScenes {
         case animationLab = "--animation-lab"
         case effectsLab = "--effects-lab"
         case scaleLab = "--scale-lab"
+        case submarineCove = "--submarine-cove"
 
         var title: String {
             switch self {
@@ -105,6 +106,7 @@ enum LabScenes {
             case .animationLab: "Blended dolphin animation"
             case .effectsLab: "Plasma core and particle vortex"
             case .scaleLab: "Instanced field and material extensions"
+            case .submarineCove: "Split-level submarine cove with lighthouse"
             }
         }
 
@@ -125,6 +127,7 @@ enum LabScenes {
         case .animationLab: try LabAnimationLab(device: device, destinationFormat: destinationFormat, controls: controls)
         case .effectsLab: try LabEffectsLab(device: device, destinationFormat: destinationFormat, controls: controls)
         case .scaleLab: try LabScaleLab(device: device, destinationFormat: destinationFormat, controls: controls)
+        case .submarineCove: try LabSubmarineCove(device: device, destinationFormat: destinationFormat, controls: controls)
         }
     }
 
@@ -190,8 +193,46 @@ enum LabScenes {
         return true
     }
 
+    /// Handles `--capture-submarine-cove-frames DIRECTORY [WIDTH HEIGHT] [FPS SECONDS] [START] [--set id=value ...]`.
+    /// Writes `frame_0000.png` and on, then a `timings.json` with per-frame GPU milliseconds.
+    private static func captureCoveFrames(_ arguments: [String]) throws -> Bool {
+        guard let index = arguments.firstIndex(of: "--capture-submarine-cove-frames"),
+              index + 1 < arguments.count, let device = MTLCreateSystemDefaultDevice() else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "Use --capture-submarine-cove-frames DIRECTORY [WIDTH HEIGHT] [FPS SECONDS] [START] [--set ID=VALUE]."
+            ])
+        }
+        let fields = Array(arguments.dropFirst(index + 1))
+        let numbers = fields.dropFirst().prefix { !$0.hasPrefix("--") }.compactMap(Double.init)
+        let width = numbers.count > 1 ? Int(numbers[0]) : 1280
+        let height = numbers.count > 1 ? Int(numbers[1]) : 720
+        let fps = numbers.count > 3 ? Int(numbers[2]) : 30
+        let seconds = numbers.count > 3 ? Float(numbers[3]) : 12
+        let start = numbers.count > 4 ? Float(numbers[4]) : 0
+        let controls = LabSceneControls()
+        let fixture = try LabSubmarineCove(device: device, destinationFormat: .bgra8Unorm_srgb, controls: controls)
+        for (offset, field) in fields.enumerated() where field == "--set" && offset + 1 < fields.count {
+            let pair = fields[offset + 1].split(separator: "=", maxSplits: 1)
+            guard pair.count == 2, let value = Double(pair[1]) else { continue }
+            controls.set(String(pair[0]), value)
+        }
+        let directory = URL(fileURLWithPath: fields[0])
+        let timings = try fixture.captureSequence(directory: directory, width: width, height: height, fps: fps, seconds: seconds, start: start)
+        let sorted = timings.dropFirst().sorted()
+        let report: [String: Any] = [
+            "frames": timings.count, "width": width, "height": height, "fps": fps, "device": device.name,
+            "gpuMs": ["p50": sorted.isEmpty ? 0 : sorted[sorted.count / 2], "p95": sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * 0.95)],
+                      "max": sorted.last ?? 0, "firstFrame": timings.first ?? 0],
+            "note": "Offscreen capture, one command buffer in flight, GPU time from command-buffer timestamps; excludes PNG writing.",
+        ]
+        try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            .write(to: directory.appendingPathComponent("timings.json"))
+        return true
+    }
+
     /// Handles `--capture-<scene> OUTPUT.png [WIDTH HEIGHT] [--set id=value ...]`.
     static func captureIfRequested(_ arguments: [String]) throws -> Bool {
+        if arguments.contains("--capture-submarine-cove-frames") { return try captureCoveFrames(arguments) }
         guard let kind = Kind.allCases.first(where: { arguments.contains($0.captureArgument) }),
               let index = arguments.firstIndex(of: kind.captureArgument) else { return false }
         let fields = Array(arguments.dropFirst(index + 1))

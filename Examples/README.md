@@ -56,6 +56,7 @@ Add these arguments in the scheme's Run settings or pass them after `open -n …
 | `--cyber-ocean` | Animated glTF dolphin, surface flow particles, procedural neon tunnel, bloom, chromatic aberration, and grain |
 | `--pbr-studio` | Blender-exported antique camera with HDR lighting, soft shadows, depth of field, and neutral tone mapping |
 | `--scale-lab` | Procedural material samples and a field of up to 100,000 objects, with raster and path-traced views |
+| `--submarine-cove` | Split-level cove: an animated submarine under the waterline, kelp, and a lighthouse with a rotating beam on the shore, at dusk. Pause, scrub time and edit the look in the inspector. [Evidence](../docs/evidence/submarine-cove.md) |
 
 In a visionOS Simulator Debug build, pair `--immersive-scene` with
 `--immersive-autostart` to open the immersive fixture during a smoke check.
