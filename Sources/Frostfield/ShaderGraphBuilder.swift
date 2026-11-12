@@ -318,6 +318,33 @@ public final class ShaderGraphBuilder {
         declareUniform(ShaderUniform(name, defaultValue))
     }
 
+    /// A struct uniform. Fields are packed in declaration order, and `field` reads them back.
+    /// A later declaration of the same name and struct keeps the first default.
+    /// Edit the value with `ShaderUniforms.set(_:to:)`.
+    public func uniform(
+        _ name: String, _ structure: ShaderStruct, _ defaults: [String: ShaderStructLiteral]
+    ) -> ShaderStructValue {
+        if !(structs.indices.contains(structure.index) && structs[structure.index] == structure) {
+            rejectDeclaration("Struct \(structure.name) belongs to a different graph.")
+            return ShaderStructValue(id: append(.scalar(0)), structure: structure.index, builder: self)
+        }
+        if let index = uniforms.firstIndex(where: {
+            $0.name == name && $0.type == .structure && $0.structure == structure.index
+        }) {
+            return ShaderStructValue(id: append(.uniform(index)), structure: structure.index, builder: self)
+        }
+        do {
+            let declaration = try ShaderStructPack.declaration(
+                name: name, structure: structure, defaults: defaults, structs: structs
+            )
+            uniforms.append(declaration)
+            return ShaderStructValue(id: append(.uniform(uniforms.count - 1)), structure: structure.index, builder: self)
+        } catch {
+            rejectDeclaration(String(describing: error))
+            return ShaderStructValue(id: append(.scalar(0)), structure: structure.index, builder: self)
+        }
+    }
+
     private func declareUniform<T: ShaderGraphValue>(_ declaration: ShaderUniform) -> ShaderValue<T> {
         if let index = uniforms.firstIndex(where: { $0.name == declaration.name && $0.type == declaration.type }) {
             return add(.uniform(index))

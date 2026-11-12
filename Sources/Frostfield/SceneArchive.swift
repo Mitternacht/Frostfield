@@ -28,7 +28,7 @@ import simd
 public struct SceneArchive: Sendable, Equatable {
     /// The newest manifest version this build reads and writes. Captures use the
     /// earliest version that can store the scene.
-    public static let formatVersion = 42
+    public static let formatVersion = 43
     /// Maximum root-to-leaf node count. Keeps nested scene values safe to release
     /// on a Swift task stack even though archive traversal itself is iterative.
     public static let maximumHierarchyDepth = 1_024
@@ -219,6 +219,11 @@ public struct SceneArchive: Sendable, Equatable {
         }
         if document.version < 42, document.scene.nodes.contains(where: { $0.staticWorldMatrix != nil }) {
             throw Failure.decoding("a static node requires archive version 42")
+        }
+        if document.version < 43, document.surfaceGraphs.contains(where: \.hasStructUniform)
+            || document.uniforms.contains(where: { $0.declarations.contains { $0.type == .structure } })
+            || document.animations.contains(where: \.animatesExtendedUniform) {
+            throw Failure.decoding("struct uniforms and non-float uniform tracks require archive version 43")
         }
         if document.version < 29, document.surfaceGraphs.contains(where: \.hasCastShadowOutput) {
             throw Failure.decoding("surface graph colored shadow outputs require archive version 29")
@@ -693,8 +698,13 @@ struct ArchiveUniforms: Codable {
             if declaration.type == .int, stored.indices.contains(cursor) {
                 integers.append(Int32(bitPattern: stored[cursor].x.bitPattern))
                 stored[cursor] = .zero
+            } else if declaration.type == .structure {
+                for column in declaration.integerColumns where stored.indices.contains(cursor + column) {
+                    integers.append(Int32(bitPattern: stored[cursor + column].x.bitPattern))
+                    stored[cursor + column] = .zero
+                }
             }
-            cursor += declaration.type.uniformSlotCount
+            cursor += declaration.columns.count
         }
         self.declarations = declarations
         self.values = stored
@@ -767,6 +777,10 @@ struct ArchiveClip: Codable {
             }
         } ?? false
     }
+
+    var animatesExtendedUniform: Bool {
+        propertyTracks?.contains { $0.values.animatesExtendedUniform } ?? false
+    }
 }
 
 // MARK: Capture
@@ -832,7 +846,10 @@ private struct ArchiveCapture {
         let needsVersion2 = clips.contains { $0.propertyTracks != nil } || materials.contains { $0.liveFactors != nil }
         let rig = photometry.rig(lightRig, writer: &writer)
         let lighting = photometry.record
-        let version = if nodes.contains(where: { $0.staticWorldMatrix != nil }) { 42 }
+        let version = if graphs.contains(where: \.hasStructUniform)
+            || uniforms.contains(where: { $0.declarations.contains { $0.type == .structure } })
+            || clips.contains(where: \.animatesExtendedUniform) { 43 }
+        else if nodes.contains(where: { $0.staticWorldMatrix != nil }) { 42 }
         else if graphs.contains(where: \.readsScalarBump) { 41 }
         else if graphs.contains(where: \.readsMaterialScalar) { 40 }
         else if nodes.contains(where: { $0.depthMesh != nil }) { 39 }
@@ -1853,7 +1870,7 @@ private struct ArchiveLoader {
     private mutating func uniformSet(_ index: Int) throws -> ShaderUniforms {
         if let existing = uniforms[index] { return existing }
         let record = try element(document.uniforms, index, "uniform set")
-        let slotCount = record.declarations.reduce(0) { $0 + $1.type.uniformSlotCount }
+        let slotCount = record.declarations.reduce(0) { $0 + $1.columns.count }
         guard record.values.count == slotCount else {
             throw SceneArchive.Failure.invalidReference("values of uniform set \(index)")
         }
@@ -1861,8 +1878,8 @@ private struct ArchiveLoader {
         var cursor = 0
         var integerCursor = 0
         for declaration in record.declarations {
-            let count = declaration.type.uniformSlotCount
-            let slots = Array(record.values[cursor..<(cursor + count)])
+            let count = declaration.columns.count
+            var slots = Array(record.values[cursor..<(cursor + count)])
             cursor += count
             switch declaration.type {
             case .scalar: try set.set(declaration.name, to: slots[0].x)
@@ -1891,7 +1908,16 @@ private struct ArchiveLoader {
                 try set.setInteger(declaration.name, value)
             case .bool: try set.setBoolean(declaration.name, slots[0].x != 0)
             case .structure:
-                throw SceneArchive.Failure.invalidReference("struct uniform \(declaration.name)")
+                if let integerValues = record.integerValues {
+                    for column in declaration.integerColumns {
+                        guard integerValues.indices.contains(integerCursor), slots.indices.contains(column) else {
+                            throw SceneArchive.Failure.invalidReference("integer values of uniform set \(index)")
+                        }
+                        slots[column].x = Float(bitPattern: UInt32(bitPattern: integerValues[integerCursor]))
+                        integerCursor += 1
+                    }
+                }
+                try set.setStructureColumns(declaration.name, slots)
             }
         }
         if let integerValues = record.integerValues, integerCursor != integerValues.count {

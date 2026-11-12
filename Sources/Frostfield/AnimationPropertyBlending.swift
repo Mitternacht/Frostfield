@@ -35,7 +35,7 @@ struct PropertyBlend {
         case .quaternion(let rotation):
             self.rotation.add(rotation, weight: contribution, additive: additive)
             if !additive { weight += contribution } else { hasOffset = true }
-        case .boolean, .string:
+        case .boolean, .integer, .string, .structure:
             guard !additive else {
                 if contribution >= 0.5 { additiveSelected = value }
                 return
@@ -64,7 +64,7 @@ struct PropertyBlend {
         switch rest {
         case .quaternion(let restRotation):
             value = .quaternion(rotation.resolve(rest: restRotation))
-        case .boolean, .string:
+        case .boolean, .integer, .string, .structure:
             if let additiveSelected { return additiveSelected }
             guard let selected, weight > 0.5 else { return rest }
             value = selected
@@ -167,19 +167,34 @@ extension AnimationMixer {
                     throw ShaderUniforms.Failure.unknownName(name)
                 }
                 let value = declaration.defaultValue
-                let rest: AnimationValue? = switch declaration.type {
+                let rest: AnimationValue = switch declaration.type {
                 case .scalar: .number(value.x)
                 case .vector2: .vector2(SIMD2(value.x, value.y))
                 case .vector3: .vector3(SIMD3(value.x, value.y, value.z))
                 case .vector4: .vector4(value)
-                case .matrix3, .matrix4, .int, .bool, .structure: nil
+                case .matrix3:
+                    .matrix3(simd_float3x3(
+                        SIMD3(declaration.columns[0].x, declaration.columns[0].y, declaration.columns[0].z),
+                        SIMD3(declaration.columns[1].x, declaration.columns[1].y, declaration.columns[1].z),
+                        SIMD3(declaration.columns[2].x, declaration.columns[2].y, declaration.columns[2].z)
+                    ))
+                case .matrix4: .matrix4(simd_float4x4(columns: (
+                    declaration.columns[0], declaration.columns[1], declaration.columns[2], declaration.columns[3]
+                )))
+                case .int: .integer(Int32(bitPattern: value.x.bitPattern))
+                case .bool: .boolean(value.x != 0)
+                case .structure: .structure(columns: declaration.columns, integerColumns: declaration.integerColumns)
                 }
-                guard let rest else { throw Failure.valueKindMismatch(property.description) }
                 switch try blends[property]?.resolve(rest: rest) ?? rest {
                 case .number(let number): try uniforms.set(name, to: number)
                 case .vector2(let vector): try uniforms.set(name, to: vector)
                 case .vector3(let vector), .color(let vector): try uniforms.set(name, to: vector)
                 case .vector4(let vector): try uniforms.set(name, to: vector)
+                case .matrix3(let matrix): try uniforms.set(name, to: matrix)
+                case .matrix4(let matrix): try uniforms.set(name, to: matrix)
+                case .integer(let number): try uniforms.setInteger(name, number)
+                case .boolean(let flag): try uniforms.setBoolean(name, flag)
+                case .structure(let columns, _): try uniforms.setStructureColumns(name, columns)
                 default: throw Failure.valueKindMismatch(property.description)
                 }
             case .material(let live, let factor):

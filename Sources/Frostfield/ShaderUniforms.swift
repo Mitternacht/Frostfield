@@ -94,11 +94,13 @@ public final class ShaderUniforms: Sendable {
             guard indices.updateValue(index, forKey: declaration.name) == nil else {
                 throw Failure.duplicateName(declaration.name)
             }
-            if declaration.type != .int {
+            if declaration.type == .structure {
+                guard declaration.valuesAreFinite(declaration.columns) else { throw Failure.nonfinite(declaration.name) }
+            } else if declaration.type != .int {
                 guard declaration.columns.allSatisfy(Self.isFinite) else { throw Failure.nonfinite(declaration.name) }
             }
             offsets.append(cursor)
-            cursor += declaration.type.uniformSlotCount
+            cursor += declaration.columns.count
         }
         self.declarations = declarations
         self.indices = indices
@@ -174,6 +176,32 @@ public final class ShaderUniforms: Sendable {
 
     public func setBoolean(_ name: String, _ value: Bool) throws {
         try replace(name, with: [SIMD4(value ? 1 : 0, 0, 0, 0)], type: .bool)
+    }
+
+    /// Replaces a struct uniform from packed slots. Integer fields keep their bit patterns.
+    public func setStructureColumns(_ name: String, _ columns: [SIMD4<Float>]) throws {
+        try replace(name, with: columns, type: .structure)
+    }
+
+    /// Replaces a struct uniform. Integer fields keep their bit patterns.
+    public func set(_ name: String, to value: ShaderStructLiteral) throws {
+        guard let index = indices[name] else { throw Failure.unknownName(name) }
+        let declaration = declarations[index]
+        guard declaration.type == .structure else {
+            throw Failure.type(name: name, expected: declaration.type, actual: .structure)
+        }
+        let columns: [SIMD4<Float>]
+        do {
+            columns = try ShaderStructPack.pack(layout: declaration.layout, value: value, name: name)
+        } catch {
+            throw Failure.structureValue(name)
+        }
+        try replace(name, with: columns, type: .structure)
+    }
+
+    /// The packed slots of a struct uniform, or nil when `name` is unknown or a different type.
+    public func structureColumns(named name: String) -> [SIMD4<Float>]? {
+        slots(named: name, type: .structure)
     }
 
     /// The current signed integer uniform, or nil when `name` is unknown or a different type.
@@ -270,29 +298,35 @@ public final class ShaderUniforms: Sendable {
     /// Whether these values satisfy a graph's declarations in order and type.
     public func matches(_ declarations: [ShaderUniform]) -> Bool {
         declarations.count == self.declarations.count
-            && zip(declarations, self.declarations).allSatisfy { $0.name == $1.name && $0.type == $1.type }
+            && zip(declarations, self.declarations).allSatisfy {
+                $0.name == $1.name && $0.type == $1.type && $0.structure == $1.structure && $0.layout == $1.layout
+            }
     }
 
     private func slots(named name: String, type: MaterialGraph.ValueType?) -> [SIMD4<Float>]? {
         guard let index = indices[name] else { return nil }
         if let type, declarations[index].type != type { return nil }
         let start = slotOffsets[index]
-        let count = declarations[index].type.uniformSlotCount
+        let count = declarations[index].columns.count
         return state.withLock { Array($0.values[start..<(start + count)]) }
     }
 
     private func replace(_ name: String, with columns: [SIMD4<Float>], type: MaterialGraph.ValueType) throws {
         guard let index = indices[name] else { throw Failure.unknownName(name) }
-        let declared = declarations[index].type
+        let declaration = declarations[index]
+        let declared = declaration.type
         guard declared == type else { throw Failure.type(name: name, expected: declared, actual: type) }
-        let stored = columns.map { type.storedColumn($0) }
-        if type != .int {
+        let stored = columns.map { type == .structure ? $0 : type.storedColumn($0) }
+        guard stored.count == declaration.columns.count else { throw Failure.structureValue(name) }
+        if type == .structure {
+            guard declaration.valuesAreFinite(stored) else { throw Failure.nonfinite(name) }
+        } else if type != .int {
             guard stored.allSatisfy(Self.isFinite) else { throw Failure.nonfinite(name) }
         }
         let start = slotOffsets[index]
         state.withLock { state in
             let current = state.values[start..<(start + stored.count)]
-            let unchanged = type == .int
+            let unchanged = type == .int || type == .structure
                 ? current.elementsEqual(stored, by: Self.sameBits)
                 : current.elementsEqual(stored)
             guard !unchanged else { return }
@@ -318,6 +352,7 @@ public final class ShaderUniforms: Sendable {
         case duplicateName(String)
         case unknownName(String)
         case type(name: String, expected: MaterialGraph.ValueType, actual: MaterialGraph.ValueType)
+        case structureValue(String)
         case nonfinite(String)
 
         public var errorDescription: String? {
@@ -327,6 +362,7 @@ public final class ShaderUniforms: Sendable {
             case .unknownName(let name): "The shader does not declare a uniform named \"\(name)\"."
             case .type(let name, let expected, let actual):
                 "Shader uniform \"\(name)\" is a \(expected.rawValue), not a \(actual.rawValue)."
+            case .structureValue(let name): "Shader uniform \"\(name)\" does not match its struct."
             case .nonfinite(let name): "Shader uniform \"\(name)\" needs finite values."
             }
         }

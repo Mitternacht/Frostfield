@@ -8,11 +8,12 @@ struct ShaderDeclarations: Hashable, Sendable {
     var structs: [ShaderStruct] = []
     var labels: [MaterialGraph.NodeID: String] = [:]
 
-    /// Float4 slots taken by the declared values. One per scalar or vector, one per matrix column.
-    var uniformValueSlotCount: Int { uniforms.reduce(0) { $0 + $1.type.uniformSlotCount } }
+    /// Float4 slots taken by the declared values. One per scalar or vector, one per matrix column,
+    /// and one per packed field column of a struct.
+    var uniformValueSlotCount: Int { uniforms.reduce(0) { $0 + $1.columns.count } }
 
     func uniformSlotOffset(_ index: Int) -> Int {
-        uniforms.prefix(index).reduce(0) { $0 + $1.type.uniformSlotCount }
+        uniforms.prefix(index).reduce(0) { $0 + $1.columns.count }
     }
 }
 
@@ -526,7 +527,14 @@ struct ShaderProgram: Hashable, Sendable {
             guard declarations.uniforms.indices.contains(index) else {
                 throw Failure.invalidUniform(node: id, index: index)
             }
-            return declarations.uniforms[index].type
+            let declaration = declarations.uniforms[index]
+            if declaration.type == .structure {
+                guard let structure = declaration.structure, declarations.structs.indices.contains(structure) else {
+                    throw Failure.invalidUniform(node: id, index: index)
+                }
+                identity.index[id] = structure
+            }
+            return declaration.type
         case .sampleTexture(let slot, let coordinates):
             try requireFlatTexture(slot)
             try require(coordinates, .vector2)
@@ -1122,21 +1130,11 @@ struct ShaderProgram: Hashable, Sendable {
             return "frostfield_graph_uniform(resources, \(declarations.uniformValueSlotCount)u).\(component)"
         case .uniform(let index):
             let origin = declarations.uniformSlotOffset(index)
-            switch type {
-            case .matrix3:
-                let columns = (0..<3).map { "frostfield_graph_uniform(resources, \(origin + $0)u).xyz" }
-                return "float3x3(\(columns.joined(separator: ", ")))"
-            case .matrix4:
-                let columns = (0..<4).map { "frostfield_graph_uniform(resources, \(origin + $0)u)" }
-                return "float4x4(\(columns.joined(separator: ", ")))"
-            case .int:
-                return "as_type<int>(frostfield_graph_uniform(resources, \(origin)u).x)"
-            case .bool:
-                return "frostfield_graph_uniform(resources, \(origin)u).x != 0.0f"
-            default:
-                let swizzle = ["", ".x", ".xy", ".xyz", ""][type.componentCount]
-                return "frostfield_graph_uniform(resources, \(origin)u)\(swizzle)"
+            if type == .structure, let structure = declarations.uniforms[index].structure {
+                var slot = origin
+                return structLiteral(structure, slot: &slot)
             }
+            return uniformLiteral(type, slot: origin)
         case .sampleTexture(let slot, let coordinates):
             let texture = declarations.textures[slot]
             return "frostfield_graph_sample(resources, \(slot)u, \(texture.addressing.code)u, "
@@ -1362,6 +1360,42 @@ struct ShaderProgram: Hashable, Sendable {
         }
     }
 
+    /// One non-struct uniform value starting at `slot`.
+    private func uniformLiteral(_ type: ValueType, slot: Int) -> String {
+        switch type {
+        case .matrix3:
+            let columns = (0..<3).map { "frostfield_graph_uniform(resources, \(slot + $0)u).xyz" }
+            return "float3x3(\(columns.joined(separator: ", ")))"
+        case .matrix4:
+            let columns = (0..<4).map { "frostfield_graph_uniform(resources, \(slot + $0)u)" }
+            return "float4x4(\(columns.joined(separator: ", ")))"
+        case .int:
+            return "as_type<int>(frostfield_graph_uniform(resources, \(slot)u).x)"
+        case .bool:
+            return "frostfield_graph_uniform(resources, \(slot)u).x != 0.0f"
+        case .structure:
+            return "frostfield_graph_uniform(resources, \(slot)u)"
+        default:
+            let swizzle = ["", ".x", ".xy", ".xyz", ""][type.componentCount]
+            return "frostfield_graph_uniform(resources, \(slot)u)\(swizzle)"
+        }
+    }
+
+    /// A Metal struct literal packed from uniform slots in field order.
+    private func structLiteral(_ index: Int, slot: inout Int) -> String {
+        let fields = declarations.structs[index].fields.map { field -> String in
+            switch field.content {
+            case .value(let type):
+                let text = uniformLiteral(type, slot: slot)
+                slot += type.uniformSlotCount
+                return text
+            case .structure(let nested):
+                return structLiteral(nested, slot: &slot)
+            }
+        }
+        return "{ \(fields.joined(separator: ", ")) }"
+    }
+
     static func literal(_ value: Float) -> String {
         var text = "\(value)"
         if !text.contains(".") && !text.contains("e") { text += ".0" }
@@ -1408,8 +1442,23 @@ struct ShaderProgram: Hashable, Sendable {
             guard !uniform.name.isEmpty, uniform.name.count <= 64, uniformNames.insert(uniform.name).inserted else {
                 throw fail("Uniform names must be unique and 1–64 characters: \"\(uniform.name)\".")
             }
-            guard uniform.type != .structure else {
-                throw fail("Uniform \"\(uniform.name)\" cannot be a struct. Build the struct in the graph.")
+            if uniform.type == .structure {
+                guard let index = uniform.structure, declarations.structs.indices.contains(index) else {
+                    throw fail("Uniform \"\(uniform.name)\" needs a declared struct.")
+                }
+                let layout: [ShaderUniform.Field]
+                do {
+                    layout = try ShaderStructPack.fields(of: declarations.structs[index], structs: declarations.structs)
+                } catch {
+                    throw fail("Uniform \"\(uniform.name)\" does not match struct \(declarations.structs[index].name).")
+                }
+                guard uniform.layout == layout, uniform.columns.count == ShaderStructPack.slotCount(layout: layout) else {
+                    throw fail("Uniform \"\(uniform.name)\" does not match struct \(declarations.structs[index].name).")
+                }
+                guard uniform.valuesAreFinite(uniform.columns) else {
+                    throw fail("Uniform \"\(uniform.name)\" needs a finite default value.")
+                }
+                continue
             }
             let finite = uniform.type == .int || uniform.columns.allSatisfy { column in
                 column.x.isFinite && column.y.isFinite && column.z.isFinite && column.w.isFinite

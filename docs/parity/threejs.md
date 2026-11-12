@@ -43,7 +43,7 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | [`cameras-controls`](#cameras-controls) | 8 | 1 | 0 | 3 | 1 | 0 | 2 | 1 | 0 |
 | [`geometry`](#geometry) | 21 | 2 | 0 | 15 | 1 | 0 | 2 | 3 | 1 |
 | [`materials-textures`](#materials-textures) | 38 | 14 | 0 | 4 | 1 | 0 | 1 | 2 | 1 |
-| [`shader-authoring`](#shader-authoring) | 27 | 16 | 5 | 3 | 0 | 3 | 1 | 1 | 1 |
+| [`shader-authoring`](#shader-authoring) | 28 | 15 | 5 | 3 | 0 | 3 | 1 | 1 | 1 |
 | [`lights-shadows`](#lights-shadows) | 22 | 3 | 0 | 7 | 0 | 2 | 1 | 1 | 1 |
 | [`environment-ibl`](#environment-ibl) | 9 | 0 | 1 | 4 | 0 | 0 | 2 | 2 | 0 |
 | [`animation`](#animation) | 14 | 4 | 0 | 5 | 0 | 1 | 1 | 1 | 1 |
@@ -54,9 +54,9 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | [`interaction-tools`](#interaction-tools) | 4 | 1 | 0 | 4 | 2 | 2 | 1 | 1 | 1 |
 | [`performance-scale`](#performance-scale) | 9 | 2 | 1 | 3 | 1 | 4 | 2 | 3 | 2 |
 | [`xr-platform`](#xr-platform) | 0 | 1 | 0 | 0 | 0 | 5 | 0 | 0 | 1 |
-| **Total** | **200** | **58** | **11** | **122** | **22** | **24** | **34** | **32** | **21** |
+| **Total** | **201** | **57** | **11** | **122** | **22** | **24** | **34** | **32** | **21** |
 
-356 of 524 capabilities are complete, with 112 partial and 56 missing.
+357 of 524 capabilities are complete, with 111 partial and 56 missing.
 
 10 further rows are marked 🌐 inside the area tables, and the platform table lists the browser-only features.
 
@@ -360,7 +360,7 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | Lighting and environment slots | `envNode`, `lightsNode` | — | ❌ |  |
 | Backdrop slots | `backdropNode`, `viewportSharedTexture` | — | ❌ | The transmission backdrop is not exposed to surface graphs; only post-process graphs read the frame |
 | Shadow node customization | `castShadowNode`, `receivedShadowNode` | `SurfaceShaderGraph` `castShadowColor` and `castShadowMask` outputs, `directionalShadowVisibility` input | 🟡 | A PBR surface graph authors its caster's colored transmission and a separate shadow mask for every raster shadow pass. It can read the directional shadow visibility its fragment receives. A graph cannot replace the shadow term that lights apply, so `receivedShadowNode` has no equivalent, and path tracing ignores the cast outputs. `GraphCastShadowTests`. [Graph caster evidence](../evidence/directional-transmitted-shadows.md#graph-authored-casters) |
-| Typed values and Swift builder | TSL `Fn`, `float`, `vec2`–`vec4`, `mat*`, swizzles, `struct` | `SurfaceShaderGraph(building:)`, `ShaderGraphBuilder`, `ShaderValue`, `ShaderStruct`, `ShaderGraphBuilder.defineStruct(_:_:)`, `make(_:_:)`, `function(_:returns:parameters:body:)`, `MaterialGraph.ValueType.int`, `.bool`, `.matrix3`, `.matrix4`, `ShaderUniforms.setInteger(_:_:)`, `setBoolean(_:_:)`, `set(_:to:)` | 🟡 | Typed scalar, vector, bool, signed 32-bit integer, nested struct, and 3 × 3 and 4 × 4 matrix expressions. Structs can be built, branched, read by field, and passed through a declared function. Struct uniforms remain open. Integer, boolean, matrix, and struct uniforms are not animation tracks. `ShaderPatternTests`, `ShaderGraphLanguageTests`, `ShaderGraphRenderingTests`, `MeshDeformationTests`, `SceneArchiveTests`. [Graph evidence](../evidence/graphlang.md) |
+| Typed values and Swift builder | TSL `Fn`, `float`, `vec2`–`vec4`, `mat*`, swizzles, `struct` | `SurfaceShaderGraph(building:)`, `ShaderGraphBuilder`, `ShaderValue`, `ShaderStruct`, `ShaderGraphBuilder.defineStruct(_:_:)`, `make(_:_:)`, `uniform(_:_:_:)`, `ShaderStructLiteral`, `function(_:returns:parameters:body:)`, `MaterialGraph.ValueType.int`, `.bool`, `.matrix3`, `.matrix4`, `ShaderUniforms.setInteger(_:_:)`, `setBoolean(_:_:)`, `set(_:to:)`, `AnimationTrack.integer`, `AnimationTrack.matrix3`, `AnimationTrack.matrix4`, `AnimationTrack.structure` | ✅ | Typed scalar, vector, bool, signed 32-bit integer, nested struct, and 3 × 3 and 4 × 4 matrix expressions. Structs can be built, branched, read by field, and passed through a declared function. A struct uniform packs its fields in declaration order, including a nested struct, and both renderers read the fields. Boolean, integer, and struct uniform tracks step. Matrix tracks interpolate each component. An archive that stores a struct uniform or one of those tracks is version 43. `ShaderPatternTests`, `ShaderGraphLanguageTests`, `ShaderGraphRenderingTests`, `AnimationBindingTests`, `SceneArchiveTests`. [Graph evidence](../evidence/graphlang.md) |
 | Control flow | `If`, `Switch`, `Loop`, `Discard` | `MaterialGraph.Node.branch`, `.switchSelect`, `.discard`, `ShaderGraphBuilder.branch(_:then:else:)`, `` `switch` ``, `discard(_:_:)`, `loop(count:iterations:initial:_:)`, `ShaderLoopStep.skip` | ✅ | Lazy branch arms, an exact switch of one to 16 arms, and bounded loops with an accumulator, break, continue and a dynamic count clamped to the loop's maximum. Discard clears coverage so raster and path tracing reject the fragment. `ShaderControlFlowTests`, `ShaderGraphRenderingTests`. [Graph evidence](../evidence/graphlang.md) |
 | Uniform nodes and update events | `uniform()`, `onFrameUpdate`, `onObjectUpdate` | `ShaderUniforms.setFrameUpdate(_:)`, `ShaderUniforms.setObjectUpdate(_:)` | ✅ | Named uniforms stay editable without a new pipeline in raster, path tracing, post and compute. The frame hook and the object hook run when a snapshot is taken. A raster draw passes the node matrix and a path dispatch passes the camera matrix. `ShaderUniformUpdateTests`, `ShaderGraphRenderingTests`. |
 | Attribute and varying nodes | `attribute()`, `varying()`, `vertexStage()` | — | ❌ | Fixed built-in inputs only |
@@ -942,8 +942,8 @@ that remain, with their area and tier.
 
 Typed graphs drive raster PBR, the path tracer, vertex deformation, post-processing and compute from one language, with uniforms that edit without recompiling, a shared library cache and inspectable Metal ([shader-graphs](../evidence/shader-graphs.md)).
 
-- **Finish the typed graph core** (2 of 5 ✅)
-  - 🟡 Typed values and Swift builder (`shader-authoring`, core)
+- **Finish the typed graph core** (3 of 5 ✅)
+  - ✅ Typed values and Swift builder (`shader-authoring`, core)
   - ✅ Control flow (`shader-authoring`, core)
   - 🟡 Node material family (`shader-authoring`, core)
   - 🟡 Custom shader material (`shader-authoring`, core)

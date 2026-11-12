@@ -808,7 +808,9 @@ extension MaterialGraph.Node: Codable {
 }
 
 extension ShaderUniform: Codable {
-    private enum CodingKeys: String, CodingKey { case name, type, defaultValue, columns, integerValue }
+    private enum CodingKeys: String, CodingKey {
+        case name, type, defaultValue, columns, integerValue, structure, layout, integerFieldValues
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -818,7 +820,18 @@ extension ShaderUniform: Codable {
         case .int:
             self.init(name, try container.decode(Int32.self, forKey: .integerValue))
         case .structure:
-            throw corrupted(container, "A struct is not a uniform type.", codingPath: decoder.codingPath)
+            let structure = try container.decode(Int.self, forKey: .structure)
+            let layout = try container.decode([Field].self, forKey: .layout)
+            var columns = try container.decode([SIMD4<Float>].self, forKey: .columns)
+            let integers = try container.decodeIfPresent([Int32].self, forKey: .integerFieldValues) ?? []
+            let integerColumns = ShaderUniform.integerColumns(in: layout)
+            guard columns.count == ShaderStructPack.slotCount(layout: layout), integers.count == integerColumns.count else {
+                throw corrupted(container, "Struct uniform \"\(name)\" does not match its layout.", codingPath: decoder.codingPath)
+            }
+            for (offset, column) in integerColumns.enumerated() {
+                columns[column].x = Float(bitPattern: UInt32(bitPattern: integers[offset]))
+            }
+            self.init(name: name, type: .structure, columns: columns, structure: structure, layout: layout)
         case .scalar, .bool, .vector2, .vector3, .vector4, .matrix3, .matrix4:
             let header = try container.decode(SIMD4<Float>.self, forKey: .defaultValue)
             switch type {
@@ -845,7 +858,7 @@ extension ShaderUniform: Codable {
             case .int:
                 throw corrupted(container, "An integer uniform is stored as integerValue.", codingPath: decoder.codingPath)
             case .structure:
-                throw corrupted(container, "A struct is not a uniform type.", codingPath: decoder.codingPath)
+                throw corrupted(container, "A struct uniform is stored as columns and layout.", codingPath: decoder.codingPath)
             }
         }
     }
@@ -856,6 +869,23 @@ extension ShaderUniform: Codable {
         try container.encode(type, forKey: .type)
         if type == .int {
             try container.encode(Int32(bitPattern: defaultValue.x.bitPattern), forKey: .integerValue)
+            return
+        }
+        if type == .structure {
+            guard let structure else {
+                throw EncodingError.invalidValue(name, EncodingError.Context(codingPath: encoder.codingPath, debugDescription: "missing struct"))
+            }
+            var stored = columns
+            var integers: [Int32] = []
+            for column in integerColumns {
+                integers.append(Int32(bitPattern: stored[column].x.bitPattern))
+                stored[column] = .zero
+            }
+            try container.encode(structure, forKey: .structure)
+            try container.encode(layout, forKey: .layout)
+            try container.encode(stored[0], forKey: .defaultValue)
+            try container.encode(stored, forKey: .columns)
+            try container.encode(integers, forKey: .integerFieldValues)
             return
         }
         try container.encode(defaultValue, forKey: .defaultValue)

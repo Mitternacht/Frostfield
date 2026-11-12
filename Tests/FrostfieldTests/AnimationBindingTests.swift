@@ -5,6 +5,15 @@ import Testing
 import simd
 
 struct AnimationBindingTests {
+    /// Integer lanes may be NaN as floats, so slot equality compares IEEE bits.
+    private func sameSlots(_ lhs: [SIMD4<Float>]?, _ rhs: [SIMD4<Float>]) -> Bool {
+        guard let lhs, lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy { left, right in
+            left.x.bitPattern == right.x.bitPattern && left.y.bitPattern == right.y.bitPattern
+                && left.z.bitPattern == right.z.bitPattern && left.w.bitPattern == right.w.bitPattern
+        }
+    }
+
     private func graph(_ roots: [SceneNode]) throws -> SceneGraph {
         SceneGraph(roots: roots, camera: try PerspectiveCamera(verticalFieldOfView: 1, near: 0.1, far: 100))
     }
@@ -189,6 +198,62 @@ struct AnimationBindingTests {
         #expect(throws: AnimationTrack.Failure.unknownUniform("missing")) {
             try AnimationTrack.number(.uniform(uniforms, name: "missing"), times: [0], values: [0])
         }
+    }
+
+    @Test
+    func `Integer, boolean, matrix and struct uniforms are animation tracks`() throws {
+        let graph = try SurfaceShaderGraph { s in
+            let point = s.defineStruct("Point", [
+                ShaderStruct.Field("gain", .scalar),
+                ShaderStruct.Field("k", .int),
+            ])
+            let value = s.uniform("Here", point, ["gain": .scalar(0.25), "k": .integer(1)])
+            let spin = s.uniform("Spin", simd_float3x3(diagonal: SIMD3(repeating: 1)))
+            let scale = s.uniform("K", Int32(3))
+            let enabled = s.uniform("On", false)
+            _ = (spin, scale, enabled)
+            return .init(emission: s.vector(value.field("gain"), s.constant(Float(0)), s.constant(Float(0))))
+        }
+        let uniforms = try ShaderUniforms(graph: graph)
+        let restColumns = try #require(uniforms.structureColumns(named: "Here"))
+        var second = restColumns
+        second[0] = SIMD4(0.75, 0, 0, 0)
+        second[1].x = Float(bitPattern: UInt32(bitPattern: Int32(-2)))
+        let doubled = simd_float3x3(diagonal: SIMD3(repeating: 2))
+        let clip = try AnimationClip(tracks: [
+            AnimationTrack.boolean(.uniform(uniforms, name: "On"), times: [0, 1], values: [false, true]),
+            AnimationTrack.integer(.uniform(uniforms, name: "K"), times: [0, 1], values: [1, 5]),
+            AnimationTrack.matrix3(.uniform(uniforms, name: "Spin"), times: [0, 1], values: [
+                simd_float3x3(diagonal: SIMD3(repeating: 1)), doubled,
+            ]),
+            try AnimationTrack.structure(.uniform(uniforms, name: "Here"), times: [0, 1], columns: [restColumns, second]),
+        ])
+        var mixer = AnimationMixer()
+        let action = try mixer.addAction(for: clip, loop: .once, clampWhenFinished: true)
+        try mixer.play(action)
+        try mixer.update(deltaTime: 0.25)
+        try mixer.applyLiveProperties()
+        #expect(uniforms.boolean(named: "On") == false)
+        #expect(uniforms.integer(named: "K") == 1)
+        let spin = try #require(uniforms.matrix3(named: "Spin"))
+        #expect(abs(spin.columns.0.x - 1.25) < 1e-5)
+        #expect(sameSlots(uniforms.structureColumns(named: "Here"), restColumns))
+
+        try mixer.update(deltaTime: 0.75)
+        try mixer.applyLiveProperties()
+        #expect(uniforms.boolean(named: "On") == true)
+        #expect(uniforms.integer(named: "K") == 5)
+        #expect(uniforms.matrix3(named: "Spin") == doubled)
+        let held = try #require(uniforms.structureColumns(named: "Here"))
+        #expect(held[0].x == 0.75)
+        #expect(Int32(bitPattern: held[1].x.bitPattern) == -2)
+
+        try mixer.stop(action)
+        try mixer.applyLiveProperties()
+        #expect(uniforms.boolean(named: "On") == false)
+        #expect(uniforms.integer(named: "K") == 3)
+        #expect(uniforms.matrix3(named: "Spin") == simd_float3x3(diagonal: SIMD3(repeating: 1)))
+        #expect(sameSlots(uniforms.structureColumns(named: "Here"), restColumns))
     }
 
     @Test

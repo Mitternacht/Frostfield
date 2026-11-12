@@ -319,11 +319,23 @@ extension MaterialGraph {
 ///
 /// A scalar or vector occupies one float4 slot. A matrix occupies one slot per column,
 /// column-major, matching `simd` and Metal. A 3 × 3 column stores zero in w.
+/// A struct occupies the slots of its fields in declaration order. An integer field
+/// stores its bits in x, so that lane may be a NaN when read as a float.
 public struct ShaderUniform: Hashable, Sendable {
+    /// One field of a struct uniform. A group is a nested struct.
+    public enum Field: Hashable, Sendable, Codable {
+        case value(name: String, type: MaterialGraph.ValueType)
+        case group(name: String, fields: [Field])
+    }
+
     public let name: String
     public let type: MaterialGraph.ValueType
     /// GPU slots in order. Scalars and vectors use one slot; matrices use one per column.
     public let columns: [SIMD4<Float>]
+    /// Declared struct index when `type` is `.structure`.
+    public let structure: Int?
+    /// Field order of a struct uniform. Empty for every other type.
+    public let layout: [Field]
 
     /// The first slot. Unused components of a scalar or vector are zero.
     public var defaultValue: SIMD4<Float> { columns[0] }
@@ -361,25 +373,69 @@ public struct ShaderUniform: Hashable, Sendable {
     }
 
     private init(name: String, type: MaterialGraph.ValueType, value: SIMD4<Float>) {
-        precondition(!type.isMatrix)
-        self.init(name: name, type: type, columns: [value])
+        precondition(!type.isMatrix && type != .structure)
+        self.init(name: name, type: type, columns: [value], structure: nil, layout: [])
     }
 
     init(name: String, type: MaterialGraph.ValueType, columns: [SIMD4<Float>]) {
+        self.init(name: name, type: type, columns: columns, structure: nil, layout: [])
+    }
+
+    init(
+        name: String, type: MaterialGraph.ValueType, columns: [SIMD4<Float>], structure: Int?, layout: [Field]
+    ) {
+        let expected = type == .structure ? columns.count : type.uniformSlotCount
         precondition(
-            columns.count == type.uniformSlotCount,
+            type != .structure || structure != nil,
+            "Struct uniform \(name) needs a struct index."
+        )
+        precondition(
+            columns.count == expected && (type != .structure || !columns.isEmpty),
             "Uniform \(name) has \(columns.count) slots for \(type.rawValue)."
         )
         self.name = name
         self.type = type
-        self.columns = columns.map { type.storedColumn($0) }
+        self.columns = columns.map { type == .structure ? $0 : type.storedColumn($0) }
+        self.structure = structure
+        self.layout = layout
+    }
+
+    /// Column indices whose x lane stores an integer bit pattern.
+    public var integerColumns: [Int] { Self.integerColumns(in: layout) }
+
+    static func integerColumns(in layout: [Field]) -> [Int] {
+        var found: [Int] = []
+        var cursor = 0
+        func walk(_ fields: [Field]) {
+            for field in fields {
+                switch field {
+                case .value(_, let type):
+                    if type == .int { found.append(cursor) }
+                    cursor += type.uniformSlotCount
+                case .group(_, let nested):
+                    walk(nested)
+                }
+            }
+        }
+        walk(layout)
+        return found
+    }
+
+    /// Float lanes are finite. Integer lanes may be any bit pattern; their unused lanes are zero.
+    func valuesAreFinite(_ columns: [SIMD4<Float>]) -> Bool {
+        let integers = Set(integerColumns)
+        return columns.enumerated().allSatisfy { index, column in
+            let lanes = integers.contains(index) ? [column.y, column.z, column.w] : [column.x, column.y, column.z, column.w]
+            return lanes.allSatisfy(\.isFinite)
+        }
     }
 
     /// Integer slots compare by IEEE bits. A signed value such as -2 is a NaN when
     /// those bits are read as a float, and float equality would reject it.
     public static func == (lhs: ShaderUniform, rhs: ShaderUniform) -> Bool {
-        guard lhs.name == rhs.name, lhs.type == rhs.type, lhs.columns.count == rhs.columns.count else { return false }
-        if lhs.type == .int {
+        guard lhs.name == rhs.name, lhs.type == rhs.type, lhs.structure == rhs.structure,
+              lhs.layout == rhs.layout, lhs.columns.count == rhs.columns.count else { return false }
+        if lhs.type == .int || lhs.type == .structure {
             return zip(lhs.columns, rhs.columns).allSatisfy(Self.sameBits)
         }
         return lhs.columns == rhs.columns
@@ -388,7 +444,9 @@ public struct ShaderUniform: Hashable, Sendable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(name)
         hasher.combine(type)
-        if type == .int {
+        hasher.combine(structure)
+        hasher.combine(layout)
+        if type == .int || type == .structure {
             for column in columns {
                 hasher.combine(column.x.bitPattern)
                 hasher.combine(column.y.bitPattern)
@@ -561,8 +619,7 @@ extension MaterialGraph.ValueType {
         case .scalar, .int, .bool: SIMD4(value.x, 0, 0, 0)
         case .vector2: SIMD4(value.x, value.y, 0, 0)
         case .vector3, .matrix3: SIMD4(value.x, value.y, value.z, 0)
-        case .vector4, .matrix4: value
-        case .structure: SIMD4(repeating: 0)
+        case .vector4, .matrix4, .structure: value
         }
     }
 }

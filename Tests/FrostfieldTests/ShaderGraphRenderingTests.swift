@@ -139,6 +139,58 @@ struct ShaderGraphRenderingTests {
         #expect(ShaderLibraryCache.compilationCount(containing: marker) == compiled)
     }
 
+    @Test("A struct uniform's fields drive raster and path emission")
+    func structUniformAcrossRenderers() throws {
+        let graph = try SurfaceShaderGraph { s in
+            let inner = s.defineStruct("Inner", [
+                ShaderStruct.Field("gain", .scalar),
+                ShaderStruct.Field("k", .int),
+            ])
+            let outer = s.defineStruct("Outer", [
+                ShaderStruct.Field("inner", structure: inner.index),
+                ShaderStruct.Field("flag", .bool),
+            ])
+            let value = s.uniform("Here", outer, [
+                "inner": .structure(["gain": .scalar(0.2), "k": .integer(4)]),
+                "flag": .boolean(true),
+            ])
+            let nested = value.field("inner", as: inner)
+            let selected = s.branch(value.field("flag", as: Bool.self)) {
+                nested.field("k", as: Int32.self).toFloat() / 8
+            } else: {
+                s.constant(Float(0.1))
+            }
+            return .init(emission: s.vector(nested.field("gain"), selected, s.constant(Float(0))))
+        }
+        let material = try PhysicallyBasedMaterial(
+            lightIntensity: 0, ambientIntensity: 0, alphaMode: .opaque, surfaceGraph: graph
+        )
+        let uniforms = try #require(material.surfaceUniforms)
+        let mesh = try MeshRenderer(
+            device: device, colorPixelFormat: .rgba16Float, geometry: .plane(width: 2, height: 4),
+            material: .physicallyBased(material)
+        )
+        let scene = SceneGraph(roots: [SceneNode(transform: .init(translation: SIMD3(0, 0, -2)), mesh: mesh)], camera: camera)
+        let tracer = try PathTracer(queue: queue, scene: PathTracingScene(queue: queue, graph: scene))
+        let accumulation = try tracer.makeAccumulation(width: Self.size, height: Self.size)
+
+        try render(scene)
+        var history = try trace(tracer, accumulation: accumulation, previous: nil)
+        #expect(near(try readPixel(x: Self.size / 2), SIMD3(0.2, 0.5, 0)))
+        #expect(near(try readPixel(from: history.texture, x: Self.size / 2), SIMD3(0.2, 0.5, 0)))
+
+        try uniforms.set("Here", to: .structure([
+            "inner": .structure(["gain": .scalar(0.4), "k": .integer(8)]),
+            "flag": .boolean(false),
+        ]))
+        try render(scene)
+        history = try trace(tracer, accumulation: accumulation, previous: nil)
+        let raster = try readPixel(x: Self.size / 2)
+        #expect(near(raster, SIMD3(0.4, 0.1, 0)), "raster \(raster)")
+        let traced = try readPixel(from: history.texture, x: Self.size / 2)
+        #expect(near(traced, SIMD3(0.4, 0.1, 0)), "path \(traced)")
+    }
+
     @Test("Discard rejects one side of a surface in raster and path tracing")
     func discardFragment() throws {
         let graph = try SurfaceShaderGraph { s in

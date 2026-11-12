@@ -78,12 +78,33 @@ struct ArchivePropertyTrack: Codable {
 enum ArchivePropertyValues: Codable {
     case continuous(kind: AnimationValue.Kind, view: Int)
     case booleans(view: Int)
+    case integers(view: Int)
+    case structure(slots: Int, integerColumns: [Int], view: Int)
     case strings([String])
+
+    var animatesExtendedUniform: Bool {
+        switch self {
+        case .integers, .structure: true
+        case .continuous(let kind, _):
+            switch kind {
+            case .matrix3, .matrix4: true
+            default: false
+            }
+        case .booleans, .strings: false
+        }
+    }
 
     static func capture(_ values: [AnimationValue], kind: AnimationValue.Kind, writer: inout ArchiveBinaryWriter) -> Self {
         switch kind {
         case .boolean:
             return .booleans(view: writer.append(values.map { UInt8($0.booleanValue == true ? 1 : 0) }))
+        case .integer:
+            return .integers(view: writer.append(values.map { $0.integerValue ?? 0 }))
+        case .structure(let slots, let integerColumns):
+            let columns = values.flatMap { value -> [SIMD4<Float>] in
+                if case .structure(let columns, _) = value { columns } else { [] }
+            }
+            return .structure(slots: slots, integerColumns: integerColumns, view: writer.append(columns))
         case .string:
             return .strings(values.compactMap { if case .string(let text) = $0 { text } else { nil } })
         default:
@@ -100,6 +121,14 @@ enum ArchivePropertyValues: Codable {
         case .strings(let strings):
             guard strings.count == count else { throw SceneArchive.Failure.invalidAnimation("string key count") }
             return strings.map(AnimationValue.string)
+        case .integers(let view):
+            return try reader.array(view, of: Int32.self, count: count).map(AnimationValue.integer)
+        case .structure(let slots, let integerColumns, let view):
+            let columns = try reader.array(view, of: SIMD4<Float>.self, count: try reader.product(count, slots, view: view))
+            return (0..<count).map { index in
+                let start = index * slots
+                return .structure(columns: Array(columns[start..<(start + slots)]), integerColumns: integerColumns)
+            }
         case .continuous(let kind, let view):
             guard kind.isContinuous, kind.componentCount >= 0 else {
                 throw SceneArchive.Failure.invalidAnimation("invalid numeric value kind")

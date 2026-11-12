@@ -7,6 +7,15 @@ import simd
 /// Lossless scene archives: rendered round trips, idempotent capture, files and validation.
 @Suite(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires a Metal device"))
 struct SceneArchiveTests {
+    /// Integer lanes may be NaN as floats, so slot equality compares IEEE bits.
+    private func sameSlots(_ lhs: [SIMD4<Float>]?, _ rhs: [SIMD4<Float>]) -> Bool {
+        guard let lhs, lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy { left, right in
+            left.x.bitPattern == right.x.bitPattern && left.y.bitPattern == right.y.bitPattern
+                && left.z.bitPattern == right.z.bitPattern && left.w.bitPattern == right.w.bitPattern
+        }
+    }
+
     private let fixture: GeometryRenderFixture
 
     init() throws {
@@ -89,6 +98,69 @@ struct SceneArchiveTests {
         #expect(restored.integer(named: "K") == -2)
         #expect(restored.boolean(named: "On") == true)
         #expect(try SceneArchive(capturing: loaded, commandQueue: fixture.queue) == archive)
+    }
+
+    @Test("A struct uniform and its non-float tracks survive an archive")
+    func structUniforms() throws {
+        let graph = try SurfaceShaderGraph { s in
+            let point = s.defineStruct("Point", [
+                ShaderStruct.Field("gain", .scalar),
+                ShaderStruct.Field("k", .int),
+            ])
+            let value = s.uniform("Here", point, ["gain": .scalar(0.25), "k": .integer(1)])
+            _ = s.uniform("Spin", simd_float3x3(diagonal: SIMD3(repeating: 1)))
+            _ = s.uniform("On", false)
+            return .init(emission: s.vector(value.field("gain"), value.field("k", as: Int32.self).toFloat(), s.constant(Float(0))))
+        }
+        let uniforms = try ShaderUniforms(graph: graph)
+        try uniforms.set("Here", to: .structure(["gain": .scalar(0.5), "k": .integer(-2)]))
+        let spin = simd_float3x3(diagonal: SIMD3(repeating: 2))
+        try uniforms.set("Spin", to: spin)
+        try uniforms.setBoolean("On", true)
+        let columns = try #require(uniforms.structureColumns(named: "Here"))
+        var next = columns
+        next[0] = SIMD4(0.75, 0, 0, 0)
+        let clip = try AnimationClip(tracks: [
+            AnimationTrack.boolean(.uniform(uniforms, name: "On"), times: [0, 1], values: [true, false]),
+            AnimationTrack.matrix3(.uniform(uniforms, name: "Spin"), times: [0, 1], values: [
+                simd_float3x3(diagonal: SIMD3(repeating: 1)), spin,
+            ]),
+            try AnimationTrack.structure(.uniform(uniforms, name: "Here"), times: [0, 1], columns: [columns, next]),
+        ])
+        let material = try PhysicallyBasedMaterial(
+            lightIntensity: 0, ambientIntensity: 0, alphaMode: .opaque, surfaceGraph: graph, surfaceUniforms: uniforms
+        )
+        let mesh = try MeshRenderer(
+            device: fixture.device, colorPixelFormat: .rgba16Float, geometry: .plane(width: 2, height: 2),
+            material: .physicallyBased(material)
+        )
+        let scene = SceneGraph(
+            roots: [SceneNode(transform: SceneTransform(translation: SIMD3(0, 0, -2)), mesh: mesh)], camera: fixture.camera
+        )
+        let archive = try SceneArchive(capturing: scene, animations: [clip], commandQueue: fixture.queue)
+        let manifest = try #require(String(data: archive.manifest, encoding: .utf8))
+        #expect(manifest.contains("\"version\" : 43"))
+        #expect(manifest.contains("\"integerValues\""))
+        #expect(!manifest.contains("NaN"))
+        let loaded = try archive.load(device: fixture.device, commandQueue: fixture.queue)
+        guard case .physicallyBased(let restoredMaterial) = loaded.graph.roots.first?.mesh?.material else {
+            Issue.record("Expected a physically based material.")
+            return
+        }
+        let restored = try #require(restoredMaterial.surfaceUniforms)
+        #expect(sameSlots(restored.structureColumns(named: "Here"), columns))
+        #expect(Int32(bitPattern: columns[1].x.bitPattern) == -2)
+        #expect(restored.matrix3(named: "Spin") == spin)
+        #expect(restored.boolean(named: "On") == true)
+        #expect(try SceneArchive(capturing: loaded.graph, animations: loaded.animations, commandQueue: fixture.queue) == archive)
+        var mixer = AnimationMixer()
+        try mixer.play(mixer.addAction(for: loaded.animations[0]))
+        try mixer.update(deltaTime: 0.25)
+        try mixer.applyLiveProperties()
+        #expect(restored.boolean(named: "On") == true)
+        let blended = try #require(restored.matrix3(named: "Spin"))
+        #expect(abs(blended.columns.0.x - 1.25) < 1e-4)
+        #expect(sameSlots(restored.structureColumns(named: "Here"), columns))
     }
 
     /// A scene that exercises every archived feature that draws.

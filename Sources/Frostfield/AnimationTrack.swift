@@ -143,6 +143,41 @@ public struct AnimationTrack {
         try AnimationTrack(property: property, times: times, values: values.map { .boolean($0) }, interpolation: .step)
     }
 
+    /// A stepped track of signed integers. The bit pattern is not interpolated.
+    public static func integer(_ property: AnimationProperty, times: [Float], values: [Int32]) throws -> AnimationTrack {
+        try AnimationTrack(property: property, times: times, values: values.map { .integer($0) }, interpolation: .step)
+    }
+
+    /// A track of column-major 3 × 3 matrices, interpolated componentwise.
+    public static func matrix3(
+        _ property: AnimationProperty, times: [Float], values: [simd_float3x3], interpolation: Interpolation = .linear
+    ) throws -> AnimationTrack {
+        try AnimationTrack(property: property, times: times, values: values.map { .matrix3($0) }, interpolation: interpolation)
+    }
+
+    /// A track of column-major 4 × 4 matrices, interpolated componentwise.
+    public static func matrix4(
+        _ property: AnimationProperty, times: [Float], values: [simd_float4x4], interpolation: Interpolation = .linear
+    ) throws -> AnimationTrack {
+        try AnimationTrack(property: property, times: times, values: values.map { .matrix4($0) }, interpolation: interpolation)
+    }
+
+    /// A stepped track of one struct uniform's packed slots.
+    public static func structure(
+        _ property: AnimationProperty, times: [Float], columns: [[SIMD4<Float>]]
+    ) throws -> AnimationTrack {
+        guard case .structure(let slots, let integerColumns) = property.valueKind else {
+            throw Failure.incompatibleKind(property.description, .structure(slots: columns.first?.count ?? 0, integerColumns: []))
+        }
+        guard columns.allSatisfy({ $0.count == slots }) else {
+            throw Failure.incompatibleKind(property.description, .structure(slots: columns.first?.count ?? 0, integerColumns: integerColumns))
+        }
+        return try AnimationTrack(
+            property: property, times: times,
+            values: columns.map { .structure(columns: $0, integerColumns: integerColumns) }, interpolation: .step
+        )
+    }
+
     /// A stepped track of strings, like Three.js `StringKeyframeTrack`.
     public static func string(_ property: AnimationProperty, times: [Float], values: [String]) throws -> AnimationTrack {
         try AnimationTrack(property: property, times: times, values: values.map { .string($0) }, interpolation: .step)

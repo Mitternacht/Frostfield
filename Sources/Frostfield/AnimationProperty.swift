@@ -16,27 +16,44 @@ public enum AnimationValue: Equatable, Sendable {
     case color(SIMD3<Float>)
     /// A discrete value. Tracks step between booleans and never interpolate them.
     case boolean(Bool)
+    /// A discrete signed integer. Tracks step and never interpolate the bit pattern.
+    case integer(Int32)
+    /// Column-major 3 × 3, interpolated componentwise.
+    case matrix3(simd_float3x3)
+    /// Column-major 4 × 4, interpolated componentwise.
+    case matrix4(simd_float4x4)
+    /// Packed struct-uniform slots. Tracks step. `integerColumns` are lanes whose x stores integer bits.
+    case structure(columns: [SIMD4<Float>], integerColumns: [Int])
     /// A discrete value. Tracks step between strings and never interpolate them.
     case string(String)
     /// A fixed-length list, such as every morph target weight of a mesh.
     case numbers([Float])
 
     public enum Kind: Hashable, Sendable, Codable {
-        case number, vector2, vector3, vector4, quaternion, color, boolean, string
+        case number, vector2, vector3, vector4, quaternion, color, boolean, integer, string
+        case matrix3, matrix4
         case numbers(count: Int)
+        case structure(slots: Int, integerColumns: [Int])
 
-        /// Whether values of this kind interpolate. Booleans and strings only step.
-        public var isContinuous: Bool { self != .boolean && self != .string }
+        /// Whether values of this kind interpolate. Booleans, integers, strings and structs only step.
+        public var isContinuous: Bool {
+            switch self {
+            case .boolean, .integer, .string, .structure: false
+            default: true
+            }
+        }
 
-        /// Floats per value; zero for booleans and strings.
+        /// Floats per value; zero for values that only step.
         var componentCount: Int {
             switch self {
             case .number: 1
             case .vector2: 2
             case .vector3, .color: 3
             case .vector4, .quaternion: 4
+            case .matrix3: 9
+            case .matrix4: 16
             case .numbers(let count): count
-            case .boolean, .string: 0
+            case .boolean, .integer, .string, .structure: 0
             }
         }
 
@@ -60,6 +77,10 @@ public enum AnimationValue: Equatable, Sendable {
         case .quaternion: .quaternion
         case .color: .color
         case .boolean: .boolean
+        case .integer: .integer
+        case .matrix3: .matrix3
+        case .matrix4: .matrix4
+        case .structure(let columns, let integerColumns): .structure(slots: columns.count, integerColumns: integerColumns)
         case .string: .string
         case .numbers(let values): .numbers(count: values.count)
         }
@@ -75,8 +96,12 @@ public enum AnimationValue: Equatable, Sendable {
         case .vector4(let value): [Double(value.x), Double(value.y), Double(value.z), Double(value.w)]
         case .quaternion(let value):
             [Double(value.vector.x), Double(value.vector.y), Double(value.vector.z), Double(value.vector.w)]
+        case .matrix3(let value):
+            value.shaderColumns.flatMap { [Double($0.x), Double($0.y), Double($0.z)] }
+        case .matrix4(let value):
+            value.shaderColumns.flatMap { [Double($0.x), Double($0.y), Double($0.z), Double($0.w)] }
         case .numbers(let values): values.map(Double.init)
-        case .boolean, .string: nil
+        case .boolean, .integer, .string, .structure: nil
         }
     }
 
@@ -90,8 +115,21 @@ public enum AnimationValue: Equatable, Sendable {
         case .color: return .color(SIMD3(values[0], values[1], values[2]))
         case .vector4: return .vector4(SIMD4(values[0], values[1], values[2], values[3]))
         case .quaternion: return .quaternion(simd_quatf(vector: SIMD4(values[0], values[1], values[2], values[3])))
+        case .matrix3:
+            return .matrix3(simd_float3x3(columns: (
+                SIMD3(values[0], values[1], values[2]),
+                SIMD3(values[3], values[4], values[5]),
+                SIMD3(values[6], values[7], values[8])
+            )))
+        case .matrix4:
+            return .matrix4(simd_float4x4(columns: (
+                SIMD4(values[0], values[1], values[2], values[3]),
+                SIMD4(values[4], values[5], values[6], values[7]),
+                SIMD4(values[8], values[9], values[10], values[11]),
+                SIMD4(values[12], values[13], values[14], values[15])
+            )))
         case .numbers: return .numbers(values)
-        case .boolean, .string: preconditionFailure("Discrete kinds have no components.")
+        case .boolean, .integer, .string, .structure: preconditionFailure("Discrete kinds have no components.")
         }
     }
 
@@ -104,7 +142,21 @@ public enum AnimationValue: Equatable, Sendable {
         }
     }
 
-    var isFinite: Bool { components?.allSatisfy(\.isFinite) ?? true }
+    var isFinite: Bool {
+        switch self {
+        case .structure(let columns, let integerColumns):
+            let integers = Set(integerColumns)
+            return columns.enumerated().allSatisfy { index, column in
+                let lanes = integers.contains(index)
+                    ? [column.y, column.z, column.w] : [column.x, column.y, column.z, column.w]
+                return lanes.allSatisfy(\.isFinite)
+            }
+        default:
+            return components?.allSatisfy(\.isFinite) ?? true
+        }
+    }
+
+    var integerValue: Int32? { if case .integer(let value) = self { value } else { nil } }
 
     var floatValue: Float? { if case .number(let value) = self { value } else { nil } }
     var vector2Value: SIMD2<Float>? { if case .vector2(let value) = self { value } else { nil } }
@@ -255,7 +307,11 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
                 case .vector2: .vector2
                 case .vector3: .vector3
                 case .vector4: .vector4
-                case .matrix3, .matrix4, .int, .bool, .structure: nil
+                case .matrix3: .matrix3
+                case .matrix4: .matrix4
+                case .int: .integer
+                case .bool: .boolean
+                case .structure: .structure(slots: declaration.columns.count, integerColumns: declaration.integerColumns)
                 }
             }
         case .material(_, let property):

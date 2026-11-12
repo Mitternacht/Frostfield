@@ -223,6 +223,9 @@ public struct SurfaceShaderGraph: Hashable, Sendable {
     }
     var hasCastShadowOutput: Bool { outputs.castShadowColor != nil }
 
+    /// The graph declares a struct uniform.
+    var hasStructUniform: Bool { uniforms.contains { $0.type == .structure } }
+
     /// The graph builds a normal from a scalar height rather than a texture's red channel.
     var readsScalarBump: Bool {
         nodes.contains { if case .bumpHeight = $0 { true } else { false } }
