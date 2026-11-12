@@ -871,11 +871,8 @@ public struct PhysicallyBasedMaterial {
             throw Failure.surfaceTexture(extra)
         }
         self.surfaceTextures = try declaredTextures.map { declaration in
-            guard declaration.shape == .twoDimensional else {
-                throw Failure.surfaceTexture(declaration.name)
-            }
             guard let texture = surfaceTextures[declaration.name] else { throw Failure.surfaceTexture(declaration.name) }
-            guard Self.isSurfaceTexture(texture, content: declaration.content) else {
+            guard Self.acceptsGraphTexture(texture, shape: declaration.shape, content: declaration.content) else {
                 throw Failure.surfaceTexture(declaration.name)
             }
             // Raster and deformation sample with the declared filter; only some GPUs filter 32-bit floats.
@@ -1114,6 +1111,26 @@ public struct PhysicallyBasedMaterial {
                 "Subsurface scattering defines the material's volume; use it without specular transmission, diffuse transmission or volume scattering."
             case .alphaTextureSampler: "With a base color texture, the alpha map samples with the base color sampler; leave its sampler nil or pass that sampler."
             }
+        }
+    }
+
+    static func acceptsGraphTexture(
+        _ texture: any MTLTexture, shape: ShaderTextureInput.Shape, content: ShaderTextureInput.Content
+    ) -> Bool {
+        let expected: MTLTextureType = switch shape {
+        case .twoDimensional: .type2D
+        case .cube: .typeCube
+        case .texture3D: .type3D
+        }
+        guard texture.textureType == expected else { return false }
+        if shape == .twoDimensional { return isSurfaceTexture(texture, content: content) }
+        guard !texture.isFramebufferOnly, texture.sampleCount == 1,
+              texture.usage.isEmpty || texture.usage.contains(.shaderRead) else { return false }
+        switch texture.pixelFormat {
+        case .rgba8Unorm, .bgra8Unorm, .rgba16Float, .rgba32Float: return true
+        case .rgba8Unorm_srgb, .bgra8Unorm_srgb: return content == .color
+        case .r8Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Float, .rg32Float: return content == .data
+        default: return false
         }
     }
 
@@ -1426,7 +1443,7 @@ public struct PhysicallyBasedMaterial {
                 } else {
                     values.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 19) }
                 }
-                encoder.setFragmentTextures(graphTextures, range: 16..<(16 + graphTextures.count))
+                GraphSpatialTextures.bind(graphTextures, encoder: encoder)
             }
         }
 

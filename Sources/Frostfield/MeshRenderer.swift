@@ -3940,9 +3940,11 @@ public final class MeshRenderer {
             }
             graphSource = """
             \(SurfaceShaderGraph.supportSource)
+            \(spatialTexturePrefix(graph))
             \(viewportInputs.contains(.color) ? "#define FROSTFIELD_GRAPH_VIEWPORT_COLOR 1" : "")
             \(viewportInputs.contains(.depth) ? "#define FROSTFIELD_GRAPH_VIEWPORT_DEPTH 1" : "")
             \(rasterGraphResources)
+            \(spatialTextureSuffix(graph))
             \(softParticleSource)
             #define FROSTFIELD_GENERATED_SURFACE 1
             \(graph.readsDirectionalShadow ? "#define FROSTFIELD_GRAPH_DIRECTIONAL_SHADOW 1" : "")
@@ -4005,7 +4007,9 @@ public final class MeshRenderer {
         #define FROSTFIELD_CLASSIC_NODE 1
         #define FROSTFIELD_PBR_HELPERS_ONLY 1
         \(SurfaceShaderGraph.supportSource)
+        \(spatialTexturePrefix(graph))
         \(rasterGraphResources)
+        \(spatialTextureSuffix(graph))
         \(function)
         \(try String(contentsOf: shadowURL, encoding: .utf8))
         \(try String(contentsOf: screenURL, encoding: .utf8))
@@ -4043,9 +4047,82 @@ public final class MeshRenderer {
     }
     """
 
+    /// Typed parameters at texture indices 16...23. A 2D graph keeps the single array binding.
+    private static func spatialTexturePrefix(_ graph: SurfaceShaderGraph) -> String {
+        let shapes = graph.textures.map(\.shape)
+        guard shapes.contains(.cube) || shapes.contains(.texture3D) else { return "" }
+        func metal(_ shape: ShaderTextureInput.Shape) -> String {
+            switch shape {
+            case .twoDimensional: "texture2d<float>"
+            case .cube: "texturecube<float>"
+            case .texture3D: "texture3d<float>"
+            }
+        }
+        let slots = (0..<8).map { index in
+            metal(index < shapes.count ? shapes[index] : .twoDimensional)
+        }
+        let arg = slots.enumerated().map { "\($0.element) graphTexture\($0.offset) [[texture(\(16 + $0.offset))]]" }
+            .joined(separator: ", ")
+        let fields = slots.enumerated().map { "\($0.element) texture\($0.offset);" }.joined(separator: " ")
+        let value = (0..<8).map { "graphTexture\($0)" }.joined(separator: ", ")
+        let flat = slots.enumerated().compactMap { $0.element == "texture2d<float>" ? $0.offset : nil }
+        let flatCases = flat.isEmpty ? "" : """
+        #define FROSTFIELD_GRAPH_FLAT_CASES \(flat.map { "case \($0)u: return resources.texture\($0);" }.joined(separator: " ")) default: return resources.texture\(flat[0]);
+        """
+        return """
+        #define FROSTFIELD_GRAPH_TEXTURE_ARG \(arg)
+        #define FROSTFIELD_GRAPH_TEXTURE_VALUE \(value)
+        #define FROSTFIELD_GRAPH_TEXTURE_FIELDS \(fields)
+        \(flat.isEmpty ? "#define FROSTFIELD_GRAPH_NO_FLAT 1" : flatCases)
+        """
+    }
+
+    private static func spatialTextureSuffix(_ graph: SurfaceShaderGraph) -> String {
+        let shapes = graph.textures.map(\.shape)
+        func sample(_ name: String, _ type: String, _ slots: [Int], _ fallback: String, _ finite: String) -> String {
+            guard let first = slots.first else { return "" }
+            let cases = slots.map { "case \($0)u: return resources.texture\($0);" }.joined(separator: "\n")
+            return """
+            static inline \(type) \(name)_texture(thread const FrostfieldGraphResources& resources, uint slot) {
+                switch (slot) {
+            \(cases)
+                    default: return resources.texture\(first);
+                }
+            }
+            static inline float4 \(name)(
+                thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering, float3 coordinates
+            ) {
+                constexpr sampler repeatLinear(address::repeat, filter::linear, mip_filter::linear);
+                constexpr sampler clampLinear(address::clamp_to_edge, filter::linear, mip_filter::linear);
+                constexpr sampler mirrorLinear(address::mirrored_repeat, filter::linear, mip_filter::linear);
+                constexpr sampler repeatNearest(address::repeat, filter::nearest, mip_filter::nearest);
+                constexpr sampler clampNearest(address::clamp_to_edge, filter::nearest, mip_filter::nearest);
+                constexpr sampler mirrorNearest(address::mirrored_repeat, filter::nearest, mip_filter::nearest);
+                \(type) texture = \(name)_texture(resources, slot);
+                coordinates = \(finite) ? coordinates : \(fallback);
+                if (filtering == 0u) {
+                    return address == 1u ? texture.sample(clampLinear, coordinates)
+                        : address == 2u ? texture.sample(mirrorLinear, coordinates) : texture.sample(repeatLinear, coordinates);
+                }
+                return address == 1u ? texture.sample(clampNearest, coordinates)
+                    : address == 2u ? texture.sample(mirrorNearest, coordinates) : texture.sample(repeatNearest, coordinates);
+            }
+            """
+        }
+        let cubes = shapes.enumerated().compactMap { $0.element == .cube ? $0.offset : nil }
+        let volumes = shapes.enumerated().compactMap { $0.element == .texture3D ? $0.offset : nil }
+        return sample(
+            "frostfield_graph_sample_cube", "texturecube<float>", cubes, "float3(1, 0, 0)",
+            "all(isfinite(coordinates)) && length(coordinates) > 0.0f"
+        ) + "\n" + sample(
+            "frostfield_graph_sample_volume", "texture3d<float>", volumes, "float3(0)", "all(isfinite(coordinates))"
+        )
+    }
+
     // The raster fragment binds uniforms at buffer 19, eight textures from slot 16, and the
     // per-draw camera and model values at buffer 24. Viewport textures use an argument
-    // buffer at 30 only when the graph reads them. Keep the member order in lockstep with
+    // buffer at 30 only when the graph reads them. Cube and volume slots keep those indices
+    // and change only the parameter type. Keep the member order in lockstep with
     // the fragment functions in PhysicallyBasedShading.h.
     private static let rasterGraphResources = PackedGraphView.metalSource + """
 
@@ -4062,9 +4139,16 @@ public final class MeshRenderer {
     #define FROSTFIELD_GRAPH_VIEWPORT_VALUE
     #endif
 
+    #ifndef FROSTFIELD_GRAPH_TEXTURE_FIELDS
+    #define FROSTFIELD_GRAPH_TEXTURE_FIELDS texture2d<float> texture0, texture1, texture2, texture3, texture4, texture5, texture6, texture7;
+    #define FROSTFIELD_GRAPH_TEXTURE_ARG array<texture2d<float>, 8> graphTextures [[texture(16)]]
+    #define FROSTFIELD_GRAPH_TEXTURE_VALUE graphTextures[0], graphTextures[1], graphTextures[2], graphTextures[3], graphTextures[4], graphTextures[5], graphTextures[6], graphTextures[7]
+    #define FROSTFIELD_GRAPH_FLAT_CASES case 0u: return resources.texture0; case 1u: return resources.texture1; case 2u: return resources.texture2; case 3u: return resources.texture3; case 4u: return resources.texture4; case 5u: return resources.texture5; case 6u: return resources.texture6; default: return resources.texture7;
+    #endif
+
     struct FrostfieldGraphResources {
         constant float4* uniforms;
-        texture2d<float> texture0, texture1, texture2, texture3, texture4, texture5, texture6, texture7;
+        FROSTFIELD_GRAPH_TEXTURE_FIELDS
         constant FrostfieldGraphView* view;
     #if defined(FROSTFIELD_GRAPH_VIEWPORT_INPUT)
         constant FrostfieldViewportTextures* viewport;
@@ -4118,16 +4202,10 @@ public final class MeshRenderer {
         return resources.uniforms[index];
     }
 
+    #ifndef FROSTFIELD_GRAPH_NO_FLAT
     static inline texture2d<float> frostfield_graph_texture(thread const FrostfieldGraphResources& resources, uint slot) {
         switch (slot) {
-            case 0u: return resources.texture0;
-            case 1u: return resources.texture1;
-            case 2u: return resources.texture2;
-            case 3u: return resources.texture3;
-            case 4u: return resources.texture4;
-            case 5u: return resources.texture5;
-            case 6u: return resources.texture6;
-            default: return resources.texture7;
+            FROSTFIELD_GRAPH_FLAT_CASES
         }
     }
 
@@ -4189,6 +4267,20 @@ public final class MeshRenderer {
             resources, slot, address, filtering, uv, frostfield_graph_gradient_lod(texture, ddx, ddy)
         );
     }
+    #endif
+
+    #ifdef FROSTFIELD_GRAPH_NO_FLAT
+    static inline float4 frostfield_graph_sample(
+        thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering, float2 uv
+    ) { (void)resources; (void)slot; (void)address; (void)filtering; (void)uv; return float4(0); }
+    static inline float4 frostfield_graph_sample(
+        thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering, float2 uv, float requested
+    ) { (void)resources; (void)slot; (void)address; (void)filtering; (void)uv; (void)requested; return float4(0); }
+    static inline float4 frostfield_graph_sample(
+        thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering,
+        float2 uv, float2 ddx, float2 ddy
+    ) { (void)resources; (void)slot; (void)address; (void)filtering; (void)uv; (void)ddx; (void)ddy; return float4(0); }
+    #endif
 
     // Implemented by the shared material extensions included after the graph source.
     static inline float3 frostfieldBumpNormal(float3 normal, float3 dx, float3 dy, float2 heightDelta);

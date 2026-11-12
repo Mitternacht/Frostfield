@@ -170,6 +170,10 @@ public final class PathTracingScene {
     let textureArray: any MTLTexture
     /// `TextureTableEntry` records that material and surface-graph texture indices address.
     let textureTable: any MTLBuffer
+    /// Cube maps for graph sampling, eight entries starting at kernel texture 19.
+    let graphCubes: [any MTLTexture]
+    /// 3D textures for graph sampling, four entries starting at kernel texture 27.
+    let graphVolumes: [any MTLTexture]
     /// Every directly sampled texture, made resident for each dispatch.
     let boundTextures: [any MTLTexture]
     let textureSamplers: [any MTLSamplerState]
@@ -383,6 +387,10 @@ public final class PathTracingScene {
         textureTable = try Self.makeBuffer(
             builder.entries.isEmpty ? [TextureTableEntry.empty] : builder.entries, device: device, label: "path texture table"
         )
+        let cubeStandIn = GraphSpatialTextures.cubeStandIn(on: device)
+        let volumeStandIn = GraphSpatialTextures.volumeStandIn(on: device)
+        graphCubes = builder.cubeTextures + Array(repeating: cubeStandIn, count: max(0, 8 - builder.cubeTextures.count))
+        graphVolumes = builder.volumeTextures + Array(repeating: volumeStandIn, count: max(0, 4 - builder.volumeTextures.count))
         boundTextures = builder.boundTextures
         textureSamplers = Array(builder.samplers.values)
         bakedTextureCount = builder.entries.count { $0.layer != UInt32.max }
@@ -1133,6 +1141,9 @@ public final class PathTracingScene {
         // The dispatch writes the camera that surface graphs read into the leading slots.
         var uniformSlotCount = PathTracingScene.graphViewSlotCount
         var graphTextureTable: [UInt32] = []
+        var cubeTextures: [any MTLTexture] = []
+        var volumeTextures: [any MTLTexture] = []
+        var spatialIDs: [ObjectIdentifier: UInt32] = [:]
         var graphs: [SurfaceShaderGraph] = []
         var graphIDs: [SurfaceShaderGraph: UInt32] = [:]
         /// Whether a material has an index-matched boundary that shadow rays cross.
@@ -1506,7 +1517,32 @@ public final class PathTracingScene {
         // see `Options.Textures.fullResolution(fallbackSize:)`. Nearest-magnified maps bake with
         // nearest texels on each axis the bake magnifies, so their texel edges stay hard, and
         // filter linearly on each axis it shrinks, so no texels drop out.
+        private mutating func packSpatial(_ texture: any MTLTexture, nodeID: UUID) throws -> UInt32 {
+            let identity = ObjectIdentifier(texture)
+            if let existing = spatialIDs[identity] { return existing }
+            guard texture.device === device, texture.sampleCount == 1, texture.storageMode != .memoryless,
+                  !texture.isFramebufferOnly, texture.usage.isEmpty || texture.usage.contains(.shaderRead) else {
+                throw Failure.invalidTexture(nodeID)
+            }
+            let index: UInt32
+            if texture.textureType == .typeCube {
+                guard cubeTextures.count < 8 else { throw Failure.textureLimit }
+                index = UInt32(cubeTextures.count)
+                cubeTextures.append(texture)
+            } else {
+                guard volumeTextures.count < 4 else { throw Failure.textureLimit }
+                index = UInt32(volumeTextures.count)
+                volumeTextures.append(texture)
+            }
+            if boundIDs.insert(identity).inserted { boundTextures.append(texture) }
+            spatialIDs[identity] = index
+            return index
+        }
+
         private mutating func packTexture(_ texture: any MTLTexture, sampling: TextureSampling?, nodeID: UUID) throws -> UInt32 {
+            if texture.textureType == .typeCube || texture.textureType == .type3D {
+                return try packSpatial(texture, nodeID: nodeID)
+            }
             let nearest = sampling?.magnification == .nearest
             let key = TextureKey(texture: ObjectIdentifier(texture), sampling: sampling, nearest: nearest)
             if let existing = textureIDs[key] { return existing }
@@ -1670,6 +1706,8 @@ public final class PathTracingScene {
         uint textureOffset;
         float4 gradients[2];
         float3 footprintX, footprintY;
+        texturecube<float> cube0, cube1, cube2, cube3, cube4, cube5, cube6, cube7;
+        texture3d<float> volume0, volume1, volume2, volume3;
     };
 
     static inline float4 frostfield_graph_uniform(thread const FrostfieldGraphResources& resources, uint index) {
@@ -1785,6 +1823,46 @@ public final class PathTracingScene {
             requested = frostfield_graph_gradient_lod(resources.maps.get_width(), resources.maps.get_height(), ddx, ddy);
         }
         return frostfield_graph_sample(resources, slot, address, filtering, uv, requested);
+    }
+
+    static inline float4 frostfield_graph_sample_cube(
+        thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering, float3 direction
+    ) {
+        constexpr sampler linearSampler(address::clamp_to_edge, filter::linear);
+        constexpr sampler nearestSampler(address::clamp_to_edge, filter::nearest);
+        uint entry = resources.table[resources.textureOffset + slot];
+        texturecube<float> map = resources.cube0;
+        switch (entry) {
+            case 1u: map = resources.cube1; break;
+            case 2u: map = resources.cube2; break;
+            case 3u: map = resources.cube3; break;
+            case 4u: map = resources.cube4; break;
+            case 5u: map = resources.cube5; break;
+            case 6u: map = resources.cube6; break;
+            case 7u: map = resources.cube7; break;
+            default: break;
+        }
+        float3 coordinates = all(isfinite(direction)) && length(direction) > 0.0f ? direction : float3(1, 0, 0);
+        return filtering == 0u ? map.sample(linearSampler, coordinates, level(0.0f))
+            : map.sample(nearestSampler, coordinates, level(0.0f));
+    }
+
+    static inline float4 frostfield_graph_sample_volume(
+        thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering, float3 uv
+    ) {
+        constexpr sampler linearSampler(address::clamp_to_edge, filter::linear);
+        constexpr sampler nearestSampler(address::clamp_to_edge, filter::nearest);
+        uint entry = resources.table[resources.textureOffset + slot];
+        texture3d<float> map = resources.volume0;
+        switch (entry) {
+            case 1u: map = resources.volume1; break;
+            case 2u: map = resources.volume2; break;
+            case 3u: map = resources.volume3; break;
+            default: break;
+        }
+        float3 coordinates = all(isfinite(uv)) ? uv : float3(0);
+        return filtering == 0u ? map.sample(linearSampler, coordinates, level(0.0f))
+            : map.sample(nearestSampler, coordinates, level(0.0f));
     }
 
     static inline float3 frostfield_graph_bump(

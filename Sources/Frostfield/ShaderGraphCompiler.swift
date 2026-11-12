@@ -1192,11 +1192,11 @@ struct ShaderProgram: Hashable, Sendable {
                 + "\(texture.filtering.code)u, \(n(coordinates)), \(n(ddx)), \(n(ddy)))"
         case .sampleCube(let slot, let direction):
             let texture = declarations.textures[slot]
-            return "frostfield_graph_sample(resources, \(slot)u, \(texture.addressing.code)u, "
+            return "frostfield_graph_sample_cube(resources, \(slot)u, \(texture.addressing.code)u, "
                 + "\(texture.filtering.code)u, \(n(direction)))"
         case .sampleTexture3D(let slot, let coordinates):
             let texture = declarations.textures[slot]
-            return "frostfield_graph_sample(resources, \(slot)u, \(texture.addressing.code)u, "
+            return "frostfield_graph_sample_volume(resources, \(slot)u, \(texture.addressing.code)u, "
                 + "\(texture.filtering.code)u, \(n(coordinates)))"
         case .sampleScene(let coordinates): return "frostfield_graph_scene(resources, \(n(coordinates)))"
         case .sampleSceneLevel(let coordinates, let level): return "frostfield_graph_scene(resources, \(n(coordinates)), \(n(level)))"

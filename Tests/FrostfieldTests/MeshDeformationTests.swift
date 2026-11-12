@@ -30,6 +30,41 @@ struct MeshDeformationTests {
         )
     }
 
+    @Test("A vertex graph samples a cube map when it offsets positions")
+    func cubeSampleOffset() throws {
+        let descriptor = MTLTextureDescriptor.textureCubeDescriptor(pixelFormat: .rgba16Float, size: 1, mipmapped: false)
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        let cube = try #require(device.makeTexture(descriptor: descriptor))
+        var texel = SIMD4<Float16>(1, 0, 0, 1)
+        for slice in 0..<6 {
+            texel = slice == 4 ? SIMD4<Float16>(1, 0, 0, 1) : .zero
+            withUnsafeBytes(of: texel) { bytes in
+                cube.replace(
+                    region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, slice: slice,
+                    withBytes: bytes.baseAddress!, bytesPerRow: 8, bytesPerImage: 8
+                )
+            }
+        }
+        let graph = try SurfaceShaderGraph { s in
+            let map = s.cube("Cube", content: .data, addressing: .clampToEdge, filtering: .nearest)
+            let shift = map.sample(s.constant(SIMD3<Float>(0, 0, 1))).x
+            return .init(positionOffset: s.vector(shift, s.constant(Float(0)), s.constant(Float(0))))
+        }
+        let geometry = try MeshGeometry.plane(width: 2, height: 2)
+        let mesh = try MeshRenderer(
+            device: device, colorPixelFormat: .rgba16Float, geometry: geometry,
+            material: .physicallyBased(try PhysicallyBasedMaterial(
+                lightIntensity: 0, ambientIntensity: 0, alphaMode: .opaque, surfaceGraph: graph,
+                surfaceTextures: ["Cube": cube]
+            ))
+        )
+        let deformed = try mesh.deformedGeometry(queue: queue).vertices.map(\.position)
+        for (before, after) in zip(geometry.vertices, deformed) {
+            #expect(abs(after.x - before.position.x - 1) < 1e-4, "\(after)")
+        }
+    }
+
     @Test("A vertex matrix uniform shifts every position by the transformed offset")
     func matrixUniformOffset() throws {
         let marker = "matrix-uniform-vertex-6d4a"

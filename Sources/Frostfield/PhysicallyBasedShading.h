@@ -1806,7 +1806,7 @@ fragment FROSTFIELD_PBR_COLOR_OUTPUT frostfield_mesh_pbr(
     constant float4* relativeLightPositions [[buffer(28)]]
 #if defined(FROSTFIELD_GENERATED_SURFACE)
     , constant float4* graphUniforms [[buffer(19)]]
-    , array<texture2d<float>, 8> graphTextures [[texture(16)]]
+    , FROSTFIELD_GRAPH_TEXTURE_ARG
     , constant FrostfieldGraphView& graphView [[buffer(24)]]
     FROSTFIELD_GRAPH_VIEWPORT_ARG
 #endif
@@ -1814,8 +1814,7 @@ fragment FROSTFIELD_PBR_COLOR_OUTPUT frostfield_mesh_pbr(
 ) {
 #if defined(FROSTFIELD_GENERATED_SURFACE)
     FrostfieldGraphResources graphResources = {
-        graphUniforms, graphTextures[0], graphTextures[1], graphTextures[2], graphTextures[3],
-        graphTextures[4], graphTextures[5], graphTextures[6], graphTextures[7], &graphView
+        graphUniforms, FROSTFIELD_GRAPH_TEXTURE_VALUE, &graphView
         FROSTFIELD_GRAPH_VIEWPORT_VALUE
     };
 #endif
@@ -1934,7 +1933,7 @@ fragment FROSTFIELD_PBR_COLOR_OUTPUT frostfield_mesh_pbr_shadowed(
     constant float4* relativeLightPositions [[buffer(28)]]
 #if defined(FROSTFIELD_GENERATED_SURFACE)
     , constant float4* graphUniforms [[buffer(19)]]
-    , array<texture2d<float>, 8> graphTextures [[texture(16)]]
+    , FROSTFIELD_GRAPH_TEXTURE_ARG
     , constant FrostfieldGraphView& graphView [[buffer(24)]]
     FROSTFIELD_GRAPH_VIEWPORT_ARG
 #endif
@@ -1942,8 +1941,7 @@ fragment FROSTFIELD_PBR_COLOR_OUTPUT frostfield_mesh_pbr_shadowed(
 ) {
 #if defined(FROSTFIELD_GENERATED_SURFACE)
     FrostfieldGraphResources graphResources = {
-        graphUniforms, graphTextures[0], graphTextures[1], graphTextures[2], graphTextures[3],
-        graphTextures[4], graphTextures[5], graphTextures[6], graphTextures[7], &graphView
+        graphUniforms, FROSTFIELD_GRAPH_TEXTURE_VALUE, &graphView
         FROSTFIELD_GRAPH_VIEWPORT_VALUE
     };
 #endif
@@ -2031,7 +2029,7 @@ fragment FROSTFIELD_PBR_ATTRIBUTE_OUTPUT frostfield_mesh_pbr_attributes(
     constant float4* alphaMapInfo [[buffer(23), function_constant(frostfield_has_alpha_map)]]
 #if defined(FROSTFIELD_GENERATED_SURFACE)
     , constant float4* graphUniforms [[buffer(19)]]
-    , array<texture2d<float>, 8> graphTextures [[texture(16)]]
+    , FROSTFIELD_GRAPH_TEXTURE_ARG
     , constant FrostfieldGraphView& graphView [[buffer(24)]]
     FROSTFIELD_GRAPH_VIEWPORT_ARG
 #endif
@@ -2039,8 +2037,7 @@ fragment FROSTFIELD_PBR_ATTRIBUTE_OUTPUT frostfield_mesh_pbr_attributes(
 ) {
 #if defined(FROSTFIELD_GENERATED_SURFACE)
     FrostfieldGraphResources graphResources = {
-        graphUniforms, graphTextures[0], graphTextures[1], graphTextures[2], graphTextures[3],
-        graphTextures[4], graphTextures[5], graphTextures[6], graphTextures[7], &graphView
+        graphUniforms, FROSTFIELD_GRAPH_TEXTURE_VALUE, &graphView
         FROSTFIELD_GRAPH_VIEWPORT_VALUE
     };
 #endif
@@ -2104,12 +2101,11 @@ fragment void frostfield_mesh_graph_shadow(
     texture2d<float> occlusionTexture [[texture(4)]], sampler occlusionSampler [[sampler(3)]],
     texture2d<float> emissiveTexture [[texture(5)]], sampler emissiveSampler [[sampler(4)]],
     texture2d<float> alphaMapTexture [[texture(15), function_constant(frostfield_has_alpha_map)]],
-    array<texture2d<float>, 8> graphTextures [[texture(16)]]
+    FROSTFIELD_GRAPH_TEXTURE_ARG
     FROSTFIELD_GRAPH_VIEWPORT_ARG
 ) {
     FrostfieldGraphResources resources = {
-        graphUniforms, graphTextures[0], graphTextures[1], graphTextures[2], graphTextures[3],
-        graphTextures[4], graphTextures[5], graphTextures[6], graphTextures[7], &graphView
+        graphUniforms, FROSTFIELD_GRAPH_TEXTURE_VALUE, &graphView
         FROSTFIELD_GRAPH_VIEWPORT_VALUE
     };
     PBRTexCoords texCoords = {coordinates, extensions.transforms};
@@ -2143,12 +2139,11 @@ fragment float4 frostfield_mesh_graph_transmitted_shadow(
     texture2d<float> occlusionTexture [[texture(4)]], sampler occlusionSampler [[sampler(3)]],
     texture2d<float> emissiveTexture [[texture(5)]], sampler emissiveSampler [[sampler(4)]],
     texture2d<float> alphaMapTexture [[texture(15), function_constant(frostfield_has_alpha_map)]],
-    array<texture2d<float>, 8> graphTextures [[texture(16)]]
+    FROSTFIELD_GRAPH_TEXTURE_ARG
     FROSTFIELD_GRAPH_VIEWPORT_ARG
 ) {
     FrostfieldGraphResources resources = {
-        graphUniforms, graphTextures[0], graphTextures[1], graphTextures[2], graphTextures[3],
-        graphTextures[4], graphTextures[5], graphTextures[6], graphTextures[7], &graphView
+        graphUniforms, FROSTFIELD_GRAPH_TEXTURE_VALUE, &graphView
         FROSTFIELD_GRAPH_VIEWPORT_VALUE
     };
     PBRTexCoords texCoords = {coordinates, extensions.transforms};

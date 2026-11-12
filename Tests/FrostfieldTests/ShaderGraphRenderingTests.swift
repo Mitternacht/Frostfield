@@ -433,6 +433,101 @@ struct ShaderGraphRenderingTests {
         }
     }
 
+    @Test("Raster and path emission sample cube and volume graph textures")
+    func spatialTexturesAcrossRenderers() throws {
+        let cube = try colorCube(face: 4, color: SIMD4<Float16>(1, 0, 0, 1))
+        let volume = try colorVolume(SIMD4<Float16>(0, 1, 0, 1))
+        let graph = try SurfaceShaderGraph { s in
+            let cubeMap = s.cube("Cube", content: .data, addressing: .clampToEdge, filtering: .nearest)
+            let volumeMap = s.texture3D("Volume", content: .data, addressing: .clampToEdge, filtering: .nearest)
+            let color = cubeMap.sample(s.constant(SIMD3<Float>(0, 0, 1))).rgb
+                + volumeMap.sample(s.constant(SIMD3<Float>(0.5, 0.5, 0.5))).rgb
+            return .init(emission: color)
+        }
+        let material = try PhysicallyBasedMaterial(
+            lightIntensity: 0, ambientIntensity: 0, alphaMode: .opaque, surfaceGraph: graph,
+            surfaceTextures: ["Cube": cube, "Volume": volume]
+        )
+        let mesh = try MeshRenderer(
+            device: device, colorPixelFormat: .rgba16Float, geometry: .plane(width: 2, height: 4),
+            material: .physicallyBased(material)
+        )
+        let scene = SceneGraph(roots: [SceneNode(transform: .init(translation: SIMD3(0, 0, -2)), mesh: mesh)], camera: camera)
+        try render(scene)
+        #expect(near(try readPixel(x: Self.size / 2), SIMD3(1, 1, 0)), "raster")
+        let tracer = try PathTracer(queue: queue, scene: PathTracingScene(queue: queue, graph: scene))
+        let accumulation = try tracer.makeAccumulation(width: Self.size, height: Self.size)
+        let history = try trace(tracer, accumulation: accumulation, previous: nil)
+        let traced = try readPixel(from: history.texture, x: Self.size / 2)
+        #expect(near(traced, SIMD3(1, 1, 0)), "path \(traced)")
+
+        let postGraph = try PostProcessGraph { p in
+            let cubeMap = p.cube("Cube", content: .data, addressing: .clampToEdge, filtering: .nearest)
+            let volumeMap = p.texture3D("Volume", content: .data, addressing: .clampToEdge, filtering: .nearest)
+            return cubeMap.sample(p.constant(SIMD3<Float>(0, 0, 1))).rgb
+                + volumeMap.sample(p.constant(SIMD3<Float>(0.5, 0.5, 0.5))).rgb
+        }
+        let post = try PostProcessPass(graph: postGraph, device: device, textures: ["Cube": cube, "Volume": volume])
+        let source = try makeTexture(format: .rgba16Float, width: 4)
+        let destinationDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: 4, height: 4, mipmapped: false
+        )
+        destinationDescriptor.storageMode = .shared
+        destinationDescriptor.usage = [.renderTarget, .shaderRead]
+        let destination = try #require(device.makeTexture(descriptor: destinationDescriptor))
+        let buffer = try #require(queue.makeCommandBuffer())
+        try post.encode(source: source, destination: destination, commandBuffer: buffer)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        try #require(buffer.status == .completed)
+        var pixel = SIMD4<Float16>.zero
+        try withUnsafeMutableBytes(of: &pixel) { bytes in
+            destination.getBytes(
+                try #require(bytes.baseAddress), bytesPerRow: 8,
+                from: MTLRegionMake2D(1, 1, 1, 1), mipmapLevel: 0
+            )
+        }
+        #expect(near(SIMD4<Float>(pixel), SIMD3(1, 1, 0)), "post")
+    }
+
+    private func colorCube(face: Int, color: SIMD4<Float16>) throws -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor.textureCubeDescriptor(pixelFormat: .rgba16Float, size: 1, mipmapped: false)
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        let cube = try #require(device.makeTexture(descriptor: descriptor))
+        var texel = SIMD4<Float16>.zero
+        for slice in 0..<6 {
+            texel = slice == face ? color : .zero
+            withUnsafeBytes(of: texel) { bytes in
+                cube.replace(
+                    region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, slice: slice,
+                    withBytes: bytes.baseAddress!, bytesPerRow: 8, bytesPerImage: 8
+                )
+            }
+        }
+        return cube
+    }
+
+    private func colorVolume(_ color: SIMD4<Float16>) throws -> any MTLTexture {
+        let descriptor = MTLTextureDescriptor()
+        descriptor.textureType = .type3D
+        descriptor.pixelFormat = .rgba16Float
+        descriptor.width = 1
+        descriptor.height = 1
+        descriptor.depth = 1
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        let volume = try #require(device.makeTexture(descriptor: descriptor))
+        var texel = color
+        withUnsafeBytes(of: &texel) { bytes in
+            volume.replace(
+                region: MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0), size: MTLSize(width: 1, height: 1, depth: 1)),
+                mipmapLevel: 0, slice: 0, withBytes: bytes.baseAddress!, bytesPerRow: 8, bytesPerImage: 8
+            )
+        }
+        return volume
+    }
+
     private func stripeTexture() throws -> any MTLTexture {
         let width = 256
         let texture = try makeTexture(format: .rgba32Float, width: width)

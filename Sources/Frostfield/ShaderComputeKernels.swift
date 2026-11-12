@@ -760,6 +760,18 @@ struct ShaderComputeResources: Sendable {
                 default: return float4(0);
                 }
             }
+
+            static inline float4 frostfield_graph_sample_cube(
+                thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filter, float3 direction
+            ) {
+                return frostfield_graph_sample(resources, slot, address, filter, direction);
+            }
+
+            static inline float4 frostfield_graph_sample_volume(
+                thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filter, float3 coordinates
+            ) {
+                return frostfield_graph_sample(resources, slot, address, filter, coordinates);
+            }
             """
             }
         }

@@ -229,6 +229,9 @@ public struct SurfaceShaderGraph: Hashable, Sendable {
     /// The graph declares a uint, an integer vector, or a 2 × 2 matrix uniform.
     var hasWideNumericUniform: Bool { uniforms.contains(where: \.usesWideNumeric) }
 
+    var hasCubeTexture: Bool { textures.contains { $0.shape == .cube } }
+    var hasVolumeTexture: Bool { textures.contains { $0.shape == .texture3D } }
+
     /// The graph builds a normal from a scalar height rather than a texture's red channel.
     var readsScalarBump: Bool {
         nodes.contains { if case .bumpHeight = $0 { true } else { false } }

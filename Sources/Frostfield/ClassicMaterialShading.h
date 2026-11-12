@@ -218,14 +218,7 @@ fragment float4 frostfield_mesh_classic(
     texture2d_array<float, access::read> shadowMoments [[texture(28), function_constant(frostfield_classic_directional)]]
 #if defined(FROSTFIELD_CLASSIC_NODE)
     , constant float4* graphUniforms [[buffer(19)]]
-    , texture2d<float> graphTexture0 [[texture(16)]]
-    , texture2d<float> graphTexture1 [[texture(17)]]
-    , texture2d<float> graphTexture2 [[texture(18)]]
-    , texture2d<float> graphTexture3 [[texture(19)]]
-    , texture2d<float> graphTexture4 [[texture(20)]]
-    , texture2d<float> graphTexture5 [[texture(21)]]
-    , texture2d<float> graphTexture6 [[texture(22)]]
-    , texture2d<float> graphTexture7 [[texture(23)]]
+    , FROSTFIELD_GRAPH_TEXTURE_ARG
     , constant FrostfieldGraphView& graphView [[buffer(24)]]
 #endif
 ) {
@@ -236,8 +229,7 @@ fragment float4 frostfield_mesh_classic(
     float3 classicGraphNormal = float3(0, 0, 1);
     bool classicGraphHasNormal = false;
     FrostfieldGraphResources graphResources = {
-        graphUniforms, graphTexture0, graphTexture1, graphTexture2, graphTexture3,
-        graphTexture4, graphTexture5, graphTexture6, graphTexture7, &graphView
+        graphUniforms, FROSTFIELD_GRAPH_TEXTURE_VALUE, &graphView
     };
     float3 shadingNormal = unitOr(input.normal, float3(0, 0, 1));
     FrostfieldSurfaceInput graphInput = {};

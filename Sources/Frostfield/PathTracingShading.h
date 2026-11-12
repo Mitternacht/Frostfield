@@ -172,6 +172,8 @@ struct PTScene {
     constant float4* graphUniforms;
     device const uint* graphTable;
 #endif
+    array<texturecube<float>, 8> graphCubes;
+    array<texture3d<float>, 4> graphVolumes;
 };
 
 struct PTAreaLight {
@@ -1156,7 +1158,10 @@ static FrostfieldGraphResources ptMakeGraphResources(
     return {
         graphUniforms, graphTable, scene.maps, scene.textures, scene.textureCount,
         material.graphResources.x, material.graphResources.y,
-        {texturing.gradients[0], texturing.gradients[1]}, texturing.footprint.major, texturing.footprint.minor
+        {texturing.gradients[0], texturing.gradients[1]}, texturing.footprint.major, texturing.footprint.minor,
+        scene.graphCubes[0], scene.graphCubes[1], scene.graphCubes[2], scene.graphCubes[3],
+        scene.graphCubes[4], scene.graphCubes[5], scene.graphCubes[6], scene.graphCubes[7],
+        scene.graphVolumes[0], scene.graphVolumes[1], scene.graphVolumes[2], scene.graphVolumes[3]
     };
 }
 #endif
@@ -3125,6 +3130,8 @@ kernel void frostfield_path_bvh_heatmap(
     constant uint4& window [[buffer(14)]],
     texture2d_array<half> maps [[texture(0)]],
     texture2d<half, access::write> destination [[texture(3)]],
+    array<texturecube<float>, 8> graphCubes [[texture(19)]],
+    array<texture3d<float>, 4> graphVolumes [[texture(27)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
     if (any(gid >= uint2(destination.get_width(), destination.get_height()))) { return; }
@@ -3133,6 +3140,7 @@ kernel void frostfield_path_bvh_heatmap(
 #ifdef FROSTFIELD_HAS_COVERAGE_GRAPHS
         graphUniforms, graphTable,
 #endif
+        graphCubes, graphVolumes
     };
     PTRay ray = ptCamera(gid + window.xy, float2(0.5f), float2(0), uniforms);
     PTBoundsDiagnostic diagnostic = {0u, window.z, options.y, options.w, false, false};
@@ -3189,6 +3197,8 @@ kernel void frostfield_path_trace(
     texture2d<float, access::write> specularAlbedoAOV [[texture(16), function_constant(frostfield_path_has_aovs)]],
     texture2d<float, access::write> projectedDepthAOV [[texture(17), function_constant(frostfield_path_has_aovs)]],
     texture2d<float, access::write> motionAOV [[texture(18), function_constant(frostfield_path_has_motion)]],
+    array<texturecube<float>, 8> graphCubes [[texture(19)]],
+    array<texture3d<float>, 4> graphVolumes [[texture(27)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
     if (any(gid >= uint2(destination.get_width(), destination.get_height()))) { return; }
@@ -3201,6 +3211,7 @@ kernel void frostfield_path_trace(
 #ifdef FROSTFIELD_HAS_COVERAGE_GRAPHS
         graphUniforms, graphTable,
 #endif
+        graphCubes, graphVolumes
     };
     if (frostfield_path_metal_rt) { scene.accelerationStructure = accelerationStructure; }
 

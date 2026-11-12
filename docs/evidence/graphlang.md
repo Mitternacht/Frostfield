@@ -32,8 +32,8 @@ groove and show the face of the next brick, and both renderers agree.
 | Triplanar weights and sampling, one or three textures | `.triplanarWeights`, `.triplanarSample`, `triplanarWeights(normal:sharpness:)`, `triplanar(x:y:z:position:normal:sharpness:)`, `ShaderTexture.triplanar(position:normal:sharpness:)` | Yes | Yes | All | `ShaderPatternTests.triplanar`, `ShaderGraphViewTests.triplanarInRenderers` |
 | Explicit mip level | `.sampleTextureLevel`, `ShaderTexture.sample(_:level:)` | The sample function is in the raster, deformation, post and path libraries | Same | Compute buffer kernel selects the mip | `ShaderPatternTests.textureLevel` |
 | Explicit UV derivatives | `.sampleTextureGradient`, `ShaderTexture.sample(_:ddx:ddy:)` | The sample function is in the raster, deformation, post and path libraries | Same | Compute buffer kernel selects the mip | `ShaderPatternTests.textureGradient` |
-| Cube map by direction | `.sampleCube`, `ShaderGraphBuilder.cube(_:content:addressing:filtering:)`, `ShaderTexture.sample(_: SIMD3<Float>)` | Rejected at material setup | Rejected while graph textures are packed as 2D | Compute buffer kernel reads mip 0 | `ShaderPatternTests.cubeTexture` |
-| 3D texture | `.sampleTexture3D`, `ShaderGraphBuilder.texture3D(_:content:addressing:filtering:)`, `ShaderTexture.sample(_: SIMD3<Float>)` | Rejected at material setup | Rejected while graph textures are packed as 2D | Compute buffer kernel reads mip 0 | `ShaderPatternTests.texture3D` |
+| Cube map by direction | `.sampleCube`, `ShaderGraphBuilder.cube(_:content:addressing:filtering:)`, `ShaderTexture.sample(_: SIMD3<Float>)` | Implicit mip in the fragment; vertex deformation reads mip 0 | Mip 0, at most 8 cube maps in one scene | Post-process uses implicit mip. Compute reads mip 0 | `ShaderPatternTests.cubeTexture`, `ShaderGraphRenderingTests.spatialTexturesAcrossRenderers`, `MeshDeformationTests.cubeSampleOffset` |
+| 3D texture | `.sampleTexture3D`, `ShaderGraphBuilder.texture3D(_:content:addressing:filtering:)`, `ShaderTexture.sample(_: SIMD3<Float>)` | Implicit mip in the fragment; vertex deformation reads mip 0 | Mip 0, at most 4 volumes in one scene | Post-process uses implicit mip. Compute reads mip 0 | `ShaderPatternTests.texture3D`, `ShaderGraphRenderingTests.spatialTexturesAcrossRenderers` |
 | Parallax occlusion mapping | `.parallaxOcclusion`, `ShaderTexture.parallaxOcclusion(_:view:depth:steps:)`, `tangentSpace(_:)` | Yes | Yes | All | `ShaderPatternTests.parallaxOcclusion`, `ShaderGraphViewTests.parallaxInRenderers`, capture above |
 | Screen-space derivatives | `.derivative`, `MaterialGraph.Derivative`, `dFdx()`, `dFdy()`, `fwidth()` | Yes | Rejected | Post-process yes; vertex and compute rejected | `ShaderPatternTests.derivatives`, `ShaderGraphInputTests.screenSpace` |
 | Bit operations and value hashing | `.bits`, `MaterialGraph.BitOperation`, `.hash`, `bits(_:_:)`, `hash()` | Yes | Yes | All | `ShaderPatternTests.bitsAndHashes`, `ShaderNoiseTests` |
@@ -267,10 +267,11 @@ GPU shades with the same pattern.
   branch. A nonfinite level reads level 0, and a level past the last mip reads
   that mip. Explicit UV derivatives select that same mip from log2 of the larger
   footprint in texels. A nonfinite derivative reads level 0. A compute graph can
-  sample a cube map by direction at mip 0; a nonfinite or zero direction reads
-  the +X face. A compute graph samples a 3D texture at normalized coordinates
-  and mip 0; a nonfinite coordinate reads zero. Raster, post, and path tracing
-  still bind 2D graph textures. Discard is a surface-stage coverage decision.
+  sample a cube map by direction. A nonfinite or zero direction reads the +X
+  face. A 3D texture is sampled at normalized coordinates; a nonfinite coordinate
+  reads zero. Raster and post fragments select a mip implicitly. Compute graphs,
+  vertex deformation and path tracing sample mip 0. A path-traced scene binds at
+  most 8 cube maps and 4 3D textures. Discard is a surface-stage coverage decision.
 - Signed 32-bit integers and bools are values. Integer division truncates toward
   zero and a zero divisor yields zero. `toInt` truncates toward zero and maps a
   nonfinite float to zero. `countOneBits` counts the float's IEEE bits or the

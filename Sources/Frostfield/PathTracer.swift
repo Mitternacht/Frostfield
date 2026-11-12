@@ -537,6 +537,8 @@ public final class PathTracer {
         surfaceValues.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 5) }
         encoder.setBuffer(scene.graphTextureTable, offset: 0, index: 6)
         encoder.setBuffer(scene.textureTable, offset: 0, index: 9)
+        encoder.setTextures(scene.graphCubes, range: 19..<27)
+        encoder.setTextures(scene.graphVolumes, range: 27..<31)
         encoder.setBuffer(acceleration.instanceBuffer, offset: 0, index: 11)
         encoder.setBuffer(acceleration.topLevel, offset: 0, index: 12)
         encoder.setBytes(&controls, length: MemoryLayout<SIMD4<UInt32>>.stride, index: 13)
@@ -836,6 +838,8 @@ public final class PathTracer {
                 encoder.setBuffer(emissiveTriangles.buffer, offset: 0, index: 20)
             }
             encoder.setBuffer(scene.textureTable, offset: 0, index: 9)
+        encoder.setTextures(scene.graphCubes, range: 19..<27)
+        encoder.setTextures(scene.graphVolumes, range: 27..<31)
             if !scene.boundTextures.isEmpty { encoder.useResources(scene.boundTextures, usage: .read) }
             Self.bindLights(lighting.lights, into: encoder)
             encoder.setBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 4)

@@ -260,7 +260,10 @@ final class MeshDeformation: @unchecked Sendable {
         encoder.setBuffer(offsets, offset: 0, index: 5)
         encoder.setBuffer(incident, offset: 0, index: 6)
         encoder.setBuffer(signs, offset: 0, index: 7)
-        encoder.setTextures(textures, range: 0..<textures.count)
+        let bound = GraphSpatialTextures.padded(textures, device: commandBuffer.device)
+        encoder.setTextures(bound.flat, range: 0..<8)
+        encoder.setTextures(bound.cubes, range: 8..<16)
+        encoder.setTextures(bound.volumes, range: 16..<24)
         // Whole threadgroups work on GPUs without non-uniform dispatch, such as the Simulator;
         // both kernels skip indices past the vertex count. A serial compute encoder makes the
         // deformed positions visible to the normal pass.
@@ -349,6 +352,8 @@ final class MeshDeformation: @unchecked Sendable {
         struct FrostfieldGraphResources {
             constant float4* uniforms;
             texture2d<float> texture0, texture1, texture2, texture3, texture4, texture5, texture6, texture7;
+            texturecube<float> cube0, cube1, cube2, cube3, cube4, cube5, cube6, cube7;
+            texture3d<float> volume0, volume1, volume2, volume3, volume4, volume5, volume6, volume7;
         };
 
         static inline float4 frostfield_graph_uniform(thread const FrostfieldGraphResources& resources, uint index) {
@@ -428,6 +433,54 @@ final class MeshDeformation: @unchecked Sendable {
             );
         }
 
+        static inline texturecube<float> frostfield_graph_cube(thread const FrostfieldGraphResources& resources, uint slot) {
+            switch (slot) {
+                case 0u: return resources.cube0;
+                case 1u: return resources.cube1;
+                case 2u: return resources.cube2;
+                case 3u: return resources.cube3;
+                case 4u: return resources.cube4;
+                case 5u: return resources.cube5;
+                case 6u: return resources.cube6;
+                default: return resources.cube7;
+            }
+        }
+
+        static inline float4 frostfield_graph_sample_cube(
+            thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering, float3 direction
+        ) {
+            constexpr sampler linearSampler(address::clamp_to_edge, filter::linear);
+            constexpr sampler nearestSampler(address::clamp_to_edge, filter::nearest);
+            texturecube<float> texture = frostfield_graph_cube(resources, slot);
+            float3 coordinates = all(isfinite(direction)) && length(direction) > 0.0f ? direction : float3(1, 0, 0);
+            return filtering == 0u ? texture.sample(linearSampler, coordinates, level(0.0f))
+                : texture.sample(nearestSampler, coordinates, level(0.0f));
+        }
+
+        static inline texture3d<float> frostfield_graph_volume(thread const FrostfieldGraphResources& resources, uint slot) {
+            switch (slot) {
+                case 0u: return resources.volume0;
+                case 1u: return resources.volume1;
+                case 2u: return resources.volume2;
+                case 3u: return resources.volume3;
+                case 4u: return resources.volume4;
+                case 5u: return resources.volume5;
+                case 6u: return resources.volume6;
+                default: return resources.volume7;
+            }
+        }
+
+        static inline float4 frostfield_graph_sample_volume(
+            thread const FrostfieldGraphResources& resources, uint slot, uint address, uint filtering, float3 uv
+        ) {
+            constexpr sampler linearSampler(address::clamp_to_edge, filter::linear);
+            constexpr sampler nearestSampler(address::clamp_to_edge, filter::nearest);
+            texture3d<float> texture = frostfield_graph_volume(resources, slot);
+            float3 coordinates = all(isfinite(uv)) ? uv : float3(0);
+            return filtering == 0u ? texture.sample(linearSampler, coordinates, level(0.0f))
+                : texture.sample(nearestSampler, coordinates, level(0.0f));
+        }
+
         \(function)
 
         // Four float4 slots per vertex: position, normal, UV0/UV1, tangent.
@@ -437,6 +490,8 @@ final class MeshDeformation: @unchecked Sendable {
             constant float4* uniforms [[buffer(2)]],
             constant uint& count [[buffer(3)]],
             array<texture2d<float>, 8> textures [[texture(0)]],
+            array<texturecube<float>, 8> cubes [[texture(8)]],
+            array<texture3d<float>, 8> volumes [[texture(16)]],
             uint id [[thread_position_in_grid]]
         ) {
             if (id >= count) { return; }
@@ -447,7 +502,9 @@ final class MeshDeformation: @unchecked Sendable {
             FrostfieldVertexInput input = { uv.xy, uv.zw, position.xyz, normal.xyz };
             FrostfieldGraphResources resources = {
                 uniforms, textures[0], textures[1], textures[2], textures[3],
-                textures[4], textures[5], textures[6], textures[7]
+                textures[4], textures[5], textures[6], textures[7],
+                cubes[0], cubes[1], cubes[2], cubes[3], cubes[4], cubes[5], cubes[6], cubes[7],
+                volumes[0], volumes[1], volumes[2], volumes[3], volumes[4], volumes[5], volumes[6], volumes[7]
             };
             float3 offset = frostfield_generated_vertex(input, resources);
             destination[base] = float4(position.xyz + offset, 1.0f);

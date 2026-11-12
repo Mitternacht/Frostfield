@@ -55,11 +55,13 @@ public final class PostProcessPass {
             throw Failure.unknownTexture(unknown)
         }
         self.textures = try graph.textures.map { declaration in
-            guard declaration.shape == .twoDimensional else {
-                throw Failure.incompatibleTexture(declaration.name)
-            }
             guard let texture = textures[declaration.name] else { throw Failure.missingTexture(declaration.name) }
-            guard texture.device === device, texture.textureType == .type2D,
+            let expected: MTLTextureType = switch declaration.shape {
+            case .twoDimensional: .type2D
+            case .cube: .typeCube
+            case .texture3D: .type3D
+            }
+            guard texture.device === device, texture.textureType == expected,
                   texture.usage.contains(.shaderRead), !texture.isFramebufferOnly,
                   texture.storageMode != .memoryless,
                   Self.isFloatSampleable(texture.pixelFormat, linear: declaration.filtering == .linear, device: device)
@@ -218,6 +220,38 @@ public final class PostProcessPass {
 
     // MARK: - Generated source
 
+    private static func spatialSample(
+        name: String, type: String, slots: [Int], fallback: String, finite: String
+    ) -> String {
+        let cases = slots.map { "        case \($0)u: return r.texture\($0);" }.joined(separator: "\n")
+        return """
+        static inline \(type) \(name)_texture(thread const FrostfieldGraphResources& r, uint slot) {
+            switch (slot) {
+        \(cases)
+                default: return r.texture\(slots[0]);
+            }
+        }
+        static inline float4 \(name)(
+            thread const FrostfieldGraphResources& r, uint slot, uint address, uint filtering, float3 coordinates
+        ) {
+            constexpr sampler repeatLinear(address::repeat, filter::linear, mip_filter::linear);
+            constexpr sampler clampLinear(address::clamp_to_edge, filter::linear, mip_filter::linear);
+            constexpr sampler mirrorLinear(address::mirrored_repeat, filter::linear, mip_filter::linear);
+            constexpr sampler repeatNearest(address::repeat, filter::nearest, mip_filter::nearest);
+            constexpr sampler clampNearest(address::clamp_to_edge, filter::nearest, mip_filter::nearest);
+            constexpr sampler mirrorNearest(address::mirrored_repeat, filter::nearest, mip_filter::nearest);
+            \(type) texture = \(name)_texture(r, slot);
+            coordinates = \(finite) ? coordinates : \(fallback);
+            if (filtering == 0u) {
+                return address == 1u ? texture.sample(clampLinear, coordinates)
+                    : address == 2u ? texture.sample(mirrorLinear, coordinates) : texture.sample(repeatLinear, coordinates);
+            }
+            return address == 1u ? texture.sample(clampNearest, coordinates)
+                : address == 2u ? texture.sample(mirrorNearest, coordinates) : texture.sample(repeatNearest, coordinates);
+        }
+        """
+    }
+
     private static let functionName = "frostfield_post_graph"
 
     /// The complete library for a graph: support declarations, resources, the hooks
@@ -246,16 +280,22 @@ public final class PostProcessPass {
             hooks.append(uniformHook)
         }
         for slot in textureSlots {
-            members.append("texture2d<float> texture\(slot);")
-            parameters.append("texture2d<float> texture\(slot) [[texture(\(2 + slot))]]")
+            let type = switch graph.textures[slot].shape {
+            case .twoDimensional: "texture2d<float>"
+            case .cube: "texturecube<float>"
+            case .texture3D: "texture3d<float>"
+            }
+            members.append("\(type) texture\(slot);")
+            parameters.append("\(type) texture\(slot) [[texture(\(2 + slot))]]")
             arguments.append("texture\(slot)")
         }
+        let flatSlots = textureSlots.filter { graph.textures[$0].shape == .twoDimensional }
         if !textureSlots.isEmpty {
-            let cases = textureSlots.map { "        case \($0)u: return frostfield_post_sample(r.texture\($0), address, filter, uv);" }
-            let levelCases = textureSlots.map {
+            let cases = flatSlots.map { "        case \($0)u: return frostfield_post_sample(r.texture\($0), address, filter, uv);" }
+            let levelCases = flatSlots.map {
                 "        case \($0)u: return frostfield_post_sample(r.texture\($0), address, filter, uv, level);"
             }
-            let gradientCases = textureSlots.map {
+            let gradientCases = flatSlots.map {
                 "        case \($0)u: return frostfield_post_sample(r.texture\($0), address, filter, uv, ddx, ddy);"
             }
             hooks.append(sampleHelper)
@@ -286,6 +326,20 @@ public final class PostProcessPass {
                 }
             }
             """)
+            let cubeSlots = textureSlots.filter { graph.textures[$0].shape == .cube }
+            if !cubeSlots.isEmpty {
+                hooks.append(Self.spatialSample(
+                    name: "frostfield_graph_sample_cube", type: "texturecube<float>",
+                    slots: Array(cubeSlots), fallback: "float3(1, 0, 0)", finite: "all(isfinite(coordinates)) && length(coordinates) > 0.0f"
+                ))
+            }
+            let volumeSlots = textureSlots.filter { graph.textures[$0].shape == .texture3D }
+            if !volumeSlots.isEmpty {
+                hooks.append(Self.spatialSample(
+                    name: "frostfield_graph_sample_volume", type: "texture3d<float>",
+                    slots: Array(volumeSlots), fallback: "float3(0)", finite: "all(isfinite(coordinates))"
+                ))
+            }
         }
 
         if graph.readsDenoise { hooks.append(AODenoiseSource.hook(normalSlots: graph.denoiseNormalSlots)) }

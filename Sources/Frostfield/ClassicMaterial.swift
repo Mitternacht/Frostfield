@@ -361,13 +361,10 @@ public struct ClassicMaterial {
             throw Failure.nodeGraph("The graph does not declare a texture named \(extra).")
         }
         self.surfaceTextures = try declaredTextures.map { declaration in
-            guard declaration.shape == .twoDimensional else {
-                throw Failure.nodeGraph("Texture \(declaration.name) is not a 2D image. Compute graphs sample cube and 3D textures.")
-            }
             guard let texture = surfaceTextures[declaration.name] else {
                 throw Failure.nodeGraph("The graph is missing texture \(declaration.name).")
             }
-            guard PhysicallyBasedMaterial.isSurfaceTexture(texture, content: declaration.content) else {
+            guard PhysicallyBasedMaterial.acceptsGraphTexture(texture, shape: declaration.shape, content: declaration.content) else {
                 throw Failure.nodeGraph("Texture \(declaration.name) cannot be sampled by the graph.")
             }
             return texture
@@ -627,7 +624,7 @@ public struct ClassicMaterial {
             } else {
                 values.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 19) }
             }
-            encoder.setFragmentTextures(graphTextures, range: 16..<(16 + graphTextures.count))
+            GraphSpatialTextures.bind(graphTextures, encoder: encoder)
         }
 
         /// The uniforms bound with the graph textures. Nil when the material has no node graph.
