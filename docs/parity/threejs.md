@@ -52,11 +52,11 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | [`effects-misc`](#effects-misc) | 2 | 2 | 0 | 8 | 2 | 0 | 0 | 2 | 6 |
 | [`path-tracing`](#path-tracing) | 0 | 0 | 0 | 1 | 0 | 1 | 12 | 4 | 0 |
 | [`interaction-tools`](#interaction-tools) | 4 | 1 | 0 | 4 | 2 | 2 | 1 | 1 | 1 |
-| [`performance-scale`](#performance-scale) | 8 | 3 | 1 | 3 | 1 | 4 | 2 | 3 | 2 |
+| [`performance-scale`](#performance-scale) | 9 | 2 | 1 | 3 | 1 | 4 | 2 | 3 | 2 |
 | [`xr-platform`](#xr-platform) | 0 | 1 | 0 | 0 | 0 | 5 | 0 | 0 | 1 |
-| **Total** | **199** | **59** | **11** | **122** | **22** | **24** | **33** | **33** | **21** |
+| **Total** | **200** | **58** | **11** | **122** | **22** | **24** | **33** | **33** | **21** |
 
-354 of 524 capabilities are complete, with 114 partial and 56 missing.
+355 of 524 capabilities are complete, with 113 partial and 56 missing.
 
 10 further rows are marked 🌐 inside the area tables, and the platform table lists the browser-only features.
 
@@ -841,7 +841,7 @@ Three.js has no capability in this tier.
 | Occlusion queries | `occlusionTest`, `isOccluded` | `SceneGraph.encodeWithOcclusionQueries`, `SceneOcclusionFrame.results()` | ✅ | Metal visibility queries report whether color draws for each requested node had passing fragments, or whether the node was skipped. Handles batches, mixed drawables, transmission passes and explicit views. `SceneOcclusionQueryTests`. [Query evidence](../evidence/scene-occlusion.md) |
 | GPU timestamp queries | `trackTimestamp`, `resolveTimestampsAsync` | `GPUTimingBatch`, `SceneGraph.encodeTimed`, `ComputeGPUTiming`, `RenderGPUTiming`, `PostProcessPass.encodeTimed`, `PostProcessChain.renderTimed` | ✅ | Native per-pass queries and async frame totals for render and compute captures across submitted command buffers. Scene shadows and graph stages share the counters. A separate timed chain covers its full GPU execution, and `PathTracer.Timing` covers path passes. Requires hardware support for stage counters. `GPUTimingBatchTests`, `RenderGPUTimingTests`. [Timing evidence](../evidence/scene-gpu-timing.md) |
 | Renderer statistics | `renderer.info` | `SceneDrawStatistics`, `SceneGraph.resourceStatistics()`, `SceneGraph.deviceAllocationTotals(device:attachments:)`, `PathTracingScene.statistics` | ✅ | Per-view submitted mesh and sprite triangles, logical points and segments, and shadow triangles. GPU-authored indirect records count separately. Prepared scene snapshots deduplicate buffers, texture storage and pipelines. Device totals report `currentAllocatedSize`, the shader-library cache, caller attachment bytes and transient instance-buffer bytes. `SceneResourceStatisticsTests`, `CullingAndLODTests`. [Statistics evidence](../evidence/scene-render-statistics.md) |
-| Pipeline precompilation | `compileAsync`, `initTextureAsync` | `MeshRenderer(device:colorPixelFormat:geometry:material:depthMode:skin:)` | 🟡 | Pipelines compile synchronously when a renderer is prepared; identical generated graph sources share an internal library cache; no asynchronous compile or binary archives; `ShaderGraphRenderingTests` |
+| Pipeline precompilation | `compileAsync`, `initTextureAsync` | `MeshRenderer.prepare(device:colorPixelFormat:geometry:material:depthMode:binaryArchive:)`, `ShaderPipelineArchive` | ✅ | `prepare` compiles one renderer off the caller thread. `ShaderPipelineArchive` records those render pipelines into a Metal binary archive, and a later prepare loads them. The recorded file is larger than an empty archive. Passing no archive leaves the synchronous initializer unchanged, and identical generated sources still share the library cache. The iOS Simulator has no Metal GPU architecture, so creating an archive throws `unsupported` there. `ShaderPipelineArchiveTests`. [Pipeline evidence](../evidence/pipeline-archive.md) |
 | Static object hint | `Object3D.static` | `SceneNode.isStatic`, `SceneNode.staticWorldMatrix`, `SceneGraph.freezeStaticNodes()` | ✅ | A static node keeps the world matrix captured by `freezeStaticNodes()`. Later parent and local edits do not move it. A second freeze keeps the stored matrix. Children still compose under it. An archive that stores one is version 42. `StaticNodeTests`. [Scale evidence](../evidence/scale-and-dynamics.md) |
 | Pluggable drawing pipeline | `drawingPipeline` | — | ❌ |  |
 | Partial texture updates | `addUpdateRange`, `addLayerUpdate` | `TextureTransfer.encodeUpload`, `TextureTransfer.encodeCopy` | ✅ | Explicit CPU or GPU updates select a region, mip, array layer, cube face or volume region and preserve neighboring storage. `TextureTransferTests`. [Upload evidence](../evidence/texture-transfers.md#partial-cpu-uploads) |
@@ -967,8 +967,8 @@ Typed graphs drive raster PBR, the path tracer, vertex deformation, post-process
   - 🟡 Storage buffers and textures (`shader-authoring`, core)
   - 🟡 Compute built-ins, shared memory, atomics and subgroups (`shader-authoring`, core)
   - 🟡 GPGPU texture simulation (`performance-scale`, addons)
-- **Pipeline reuse and inspectable Metal** (0 of 2 ✅)
-  - 🟡 Pipeline precompilation (`performance-scale`, core)
+- **Pipeline reuse and inspectable Metal** (1 of 2 ✅)
+  - ✅ Pipeline precompilation (`performance-scale`, core)
   - 🟡 Node labels and isolation (`shader-authoring`, core)
 - **Graph parity in both renderers** (0 of 3 ✅)
   - 🟡 Surface slots: opacity and alpha test (`shader-authoring`, core)

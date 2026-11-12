@@ -290,13 +290,65 @@ public final class MeshRenderer {
         supportsInstancing: Bool = false,
         renderState: MeshRenderState? = nil,
         sampleCount: Int = 1,
-        usesStencilAttachment: Bool = false
+        usesStencilAttachment: Bool = false,
+        binaryArchive: (any MTLBinaryArchive)? = nil
     ) throws {
+        if binaryArchive != nil, ShaderPipelineArchive.isSupported == false {
+            throw ShaderPipelineArchive.Failure.unsupported
+        }
+        ShaderPipelineArchive.begin(binaryArchive)
+        defer { ShaderPipelineArchive.end(binaryArchive) }
         try self.init(
             device: device, colorPixelFormat: colorPixelFormat, geometry: geometry, material: material, depthMode: depthMode,
             skin: skin, morphTargets: morphTargets, supportsInstancing: supportsInstancing, renderState: renderState,
             sampleCount: sampleCount, indirectCommands: false, usesStencilAttachment: usesStencilAttachment
         )
+    }
+
+    /// Compiles the same renderer off the caller's thread. `binaryArchive` records the
+    /// pipelines and is consulted on later prepares.
+    public static func prepare(
+        device: any MTLDevice, colorPixelFormat: MTLPixelFormat, geometry: MeshGeometry,
+        material: MeshMaterial = .unlit, depthMode: MeshDepthMode = .forward,
+        binaryArchive: (any MTLBinaryArchive)? = nil
+    ) async throws -> MeshRenderer {
+        if binaryArchive != nil, ShaderPipelineArchive.isSupported == false {
+            throw ShaderPipelineArchive.Failure.unsupported
+        }
+        let request = PrepareRequest(
+            device: device, colorPixelFormat: colorPixelFormat, geometry: geometry, material: material,
+            depthMode: depthMode, binaryArchive: binaryArchive
+        )
+        let prepared = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Prepared, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let renderer = try MeshRenderer(
+                        device: request.device, colorPixelFormat: request.colorPixelFormat, geometry: request.geometry,
+                        material: request.material, depthMode: request.depthMode, binaryArchive: request.binaryArchive
+                    )
+                    continuation.resume(returning: Prepared(renderer))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        return prepared.renderer
+    }
+
+    /// The renderer is fully initialized before it crosses threads.
+    private struct Prepared: @unchecked Sendable {
+        let renderer: MeshRenderer
+        init(_ renderer: MeshRenderer) { self.renderer = renderer }
+    }
+
+    /// Arguments for ``prepare`` that can cross onto the compile queue.
+    private struct PrepareRequest: @unchecked Sendable {
+        let device: any MTLDevice
+        let colorPixelFormat: MTLPixelFormat
+        let geometry: MeshGeometry
+        let material: MeshMaterial
+        let depthMode: MeshDepthMode
+        let binaryArchive: (any MTLBinaryArchive)?
     }
 
     /// Prepares a renderer whose indexed geometry can change within fixed capacities.
@@ -4190,6 +4242,11 @@ public final class MeshRenderer {
     private static func makePipeline(
         device: any MTLDevice, descriptor: MTLRenderPipelineDescriptor
     ) throws -> any MTLRenderPipelineState {
+        if let archive = ShaderPipelineArchive.active, ShaderPipelineArchive.isSupported {
+            descriptor.binaryArchives = [archive]
+            // Store the compiled functions when they are not already in the archive.
+            try? archive.addRenderPipelineFunctions(descriptor: descriptor)
+        }
         do {
             return try device.makeRenderPipelineState(descriptor: descriptor)
         } catch {
