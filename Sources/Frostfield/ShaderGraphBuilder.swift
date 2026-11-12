@@ -11,6 +11,9 @@ public protocol ShaderGraphValue {
 /// `Float`, `SIMD2<Float>`, `SIMD3<Float>`, or `SIMD4<Float>`: the values that
 /// constants, uniforms, arithmetic and swizzles accept. Matrices conform only to
 /// `ShaderGraphValue` and use the matrix operations instead.
+/// Signed and unsigned integers, including signed integer vectors.
+public protocol ShaderIntegerType: ShaderValueType {}
+
 public protocol ShaderValueType: ShaderGraphValue {
     var shaderConstant: MaterialGraph.Node { get }
     static func shaderUniform(_ name: String, _ value: Self) -> ShaderUniform
@@ -31,6 +34,12 @@ public protocol ShaderMatrixType: ShaderGraphValue {
     var shaderColumns: [Column] { get }
 }
 
+extension simd_float2x2: ShaderGraphValue, ShaderMatrixType {
+    public typealias Column = SIMD2<Float>
+    public static var shaderType: MaterialGraph.ValueType { .matrix2 }
+    public var shaderColumns: [SIMD2<Float>] { [columns.0, columns.1] }
+}
+
 extension simd_float3x3: ShaderGraphValue, ShaderMatrixType {
     public typealias Column = SIMD3<Float>
     public static var shaderType: MaterialGraph.ValueType { .matrix3 }
@@ -43,10 +52,49 @@ extension simd_float4x4: ShaderGraphValue, ShaderMatrixType {
     public var shaderColumns: [SIMD4<Float>] { [columns.0, columns.1, columns.2, columns.3] }
 }
 
-extension Int32: ShaderGraphValue, ShaderValueType {
+extension Int32: ShaderGraphValue, ShaderValueType, ShaderIntegerType {
     public static var shaderType: MaterialGraph.ValueType { .int }
     public var shaderConstant: MaterialGraph.Node { .integer(self) }
     public static func shaderUniform(_ name: String, _ value: Int32) -> ShaderUniform { ShaderUniform(name, value) }
+}
+
+extension UInt32: ShaderGraphValue, ShaderValueType, ShaderIntegerType {
+    public static var shaderType: MaterialGraph.ValueType { .uint }
+    public var shaderConstant: MaterialGraph.Node { .unsigned(self) }
+    public static func shaderUniform(_ name: String, _ value: UInt32) -> ShaderUniform { ShaderUniform(name, value) }
+}
+
+/// A vector of signed 32-bit integers. Arithmetic is componentwise and truncates toward zero.
+public struct IntVector2: Hashable, Sendable, ShaderGraphValue, ShaderValueType, ShaderIntegerType {
+    public var x: Int32
+    public var y: Int32
+    public init(_ x: Int32, _ y: Int32) { self.x = x; self.y = y }
+    public static var shaderType: MaterialGraph.ValueType { .int2 }
+    public var shaderConstant: MaterialGraph.Node { .integerVector(SIMD4(x, y, 0, 0), count: 2) }
+    public static func shaderUniform(_ name: String, _ value: Self) -> ShaderUniform { ShaderUniform(name, value) }
+}
+
+/// A vector of signed 32-bit integers. Arithmetic is componentwise and truncates toward zero.
+public struct IntVector3: Hashable, Sendable, ShaderGraphValue, ShaderValueType, ShaderIntegerType {
+    public var x: Int32
+    public var y: Int32
+    public var z: Int32
+    public init(_ x: Int32, _ y: Int32, _ z: Int32) { self.x = x; self.y = y; self.z = z }
+    public static var shaderType: MaterialGraph.ValueType { .int3 }
+    public var shaderConstant: MaterialGraph.Node { .integerVector(SIMD4(x, y, z, 0), count: 3) }
+    public static func shaderUniform(_ name: String, _ value: Self) -> ShaderUniform { ShaderUniform(name, value) }
+}
+
+/// A vector of signed 32-bit integers. Arithmetic is componentwise and truncates toward zero.
+public struct IntVector4: Hashable, Sendable, ShaderGraphValue, ShaderValueType, ShaderIntegerType {
+    public var x: Int32
+    public var y: Int32
+    public var z: Int32
+    public var w: Int32
+    public init(_ x: Int32, _ y: Int32, _ z: Int32, _ w: Int32) { self.x = x; self.y = y; self.z = z; self.w = w }
+    public static var shaderType: MaterialGraph.ValueType { .int4 }
+    public var shaderConstant: MaterialGraph.Node { .integerVector(SIMD4(x, y, z, w), count: 4) }
+    public static func shaderUniform(_ name: String, _ value: Self) -> ShaderUniform { ShaderUniform(name, value) }
 }
 
 extension Bool: ShaderGraphValue, ShaderValueType {
@@ -306,6 +354,11 @@ public final class ShaderGraphBuilder {
     /// A second declaration of the same name and type returns the first one and keeps its default.
     public func uniform<T: ShaderValueType>(_ name: String, _ defaultValue: T) -> ShaderValue<T> {
         declareUniform(T.shaderUniform(name, defaultValue))
+    }
+
+    /// A 2 × 2 column-major uniform. Edit it with `ShaderUniforms.set(_:to:)`.
+    public func uniform(_ name: String, _ defaultValue: simd_float2x2) -> ShaderValue<simd_float2x2> {
+        declareUniform(ShaderUniform(name, defaultValue))
     }
 
     /// A 3 × 3 column-major uniform, as a Three.js `mat3` uniform. Edit it with `ShaderUniforms.set(_:to:)`.

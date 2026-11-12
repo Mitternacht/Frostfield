@@ -96,7 +96,7 @@ public final class ShaderUniforms: Sendable {
             }
             if declaration.type == .structure {
                 guard declaration.valuesAreFinite(declaration.columns) else { throw Failure.nonfinite(declaration.name) }
-            } else if declaration.type != .int {
+            } else if !declaration.type.isInteger {
                 guard declaration.columns.allSatisfy(Self.isFinite) else { throw Failure.nonfinite(declaration.name) }
             }
             offsets.append(cursor)
@@ -174,6 +174,33 @@ public final class ShaderUniforms: Sendable {
         try replace(name, with: [SIMD4(Float(bitPattern: UInt32(bitPattern: value)), 0, 0, 0)], type: .int)
     }
 
+    public func setUnsigned(_ name: String, _ value: UInt32) throws {
+        try replace(name, with: [SIMD4(Float(bitPattern: value), 0, 0, 0)], type: .uint)
+    }
+
+    public func set(_ name: String, to value: IntVector2) throws {
+        try replace(name, with: [ShaderUniform.integerColumn(value.x, value.y, 0, 0)], type: .int2)
+    }
+
+    public func set(_ name: String, to value: IntVector3) throws {
+        try replace(name, with: [ShaderUniform.integerColumn(value.x, value.y, value.z, 0)], type: .int3)
+    }
+
+    public func set(_ name: String, to value: IntVector4) throws {
+        try replace(name, with: [ShaderUniform.integerColumn(value.x, value.y, value.z, value.w)], type: .int4)
+    }
+
+    public func set(_ name: String, to value: simd_float2x2) throws {
+        try replace(
+            name,
+            with: [
+                SIMD4(value.columns.0.x, value.columns.0.y, 0, 0),
+                SIMD4(value.columns.1.x, value.columns.1.y, 0, 0),
+            ],
+            type: .matrix2
+        )
+    }
+
     public func setBoolean(_ name: String, _ value: Bool) throws {
         try replace(name, with: [SIMD4(value ? 1 : 0, 0, 0, 0)], type: .bool)
     }
@@ -205,6 +232,21 @@ public final class ShaderUniforms: Sendable {
     }
 
     /// The current signed integer uniform, or nil when `name` is unknown or a different type.
+    public func unsigned(named name: String) -> UInt32? {
+        guard let slots = slots(named: name, type: .uint) else { return nil }
+        return slots[0].x.bitPattern
+    }
+
+    public func integerVector2(named name: String) -> IntVector2? {
+        guard let slots = slots(named: name, type: .int2) else { return nil }
+        return IntVector2(Int32(bitPattern: slots[0].x.bitPattern), Int32(bitPattern: slots[0].y.bitPattern))
+    }
+
+    public func matrix2(named name: String) -> simd_float2x2? {
+        guard let slots = slots(named: name, type: .matrix2), slots.count == 2 else { return nil }
+        return simd_float2x2(columns: (SIMD2(slots[0].x, slots[0].y), SIMD2(slots[1].x, slots[1].y)))
+    }
+
     public func integer(named name: String) -> Int32? {
         guard let slots = slots(named: name, type: .int) else { return nil }
         return Int32(bitPattern: slots[0].x.bitPattern)
@@ -320,13 +362,13 @@ public final class ShaderUniforms: Sendable {
         guard stored.count == declaration.columns.count else { throw Failure.structureValue(name) }
         if type == .structure {
             guard declaration.valuesAreFinite(stored) else { throw Failure.nonfinite(name) }
-        } else if type != .int {
+        } else if !type.isInteger {
             guard stored.allSatisfy(Self.isFinite) else { throw Failure.nonfinite(name) }
         }
         let start = slotOffsets[index]
         state.withLock { state in
             let current = state.values[start..<(start + stored.count)]
-            let unchanged = type == .int || type == .structure
+            let unchanged = type.isInteger || type == .structure
                 ? current.elementsEqual(stored, by: Self.sameBits)
                 : current.elementsEqual(stored)
             guard !unchanged else { return }

@@ -404,10 +404,43 @@ extension ShaderValue where Value == Int32 {
 }
 
 extension ShaderValue where Value == Float {
-    /// A bitwise operation on unsigned 24-bit integers. See `MaterialGraph.BitOperation`.
+    /// A bitwise operation on unsigned 24-bit integers carried in floats. See `MaterialGraph.BitOperation`.
+    /// Values outside 0...16,777,215 are clamped. Use `UInt32` for all 32 bits.
     public func bits(_ operation: MaterialGraph.BitOperation, _ other: Self) -> Self {
         make(.bits(operation, id, other.id), with: other)
     }
+}
+
+extension ShaderValue where Value == IntVector2 {
+    public var x: ShaderValue<Int32> { make(.swizzle(id, "x")) }
+    public var y: ShaderValue<Int32> { make(.swizzle(id, "y")) }
+}
+
+extension ShaderValue where Value == IntVector3 {
+    public var x: ShaderValue<Int32> { make(.swizzle(id, "x")) }
+    public var y: ShaderValue<Int32> { make(.swizzle(id, "y")) }
+    public var z: ShaderValue<Int32> { make(.swizzle(id, "z")) }
+}
+
+extension ShaderValue where Value == IntVector4 {
+    public var x: ShaderValue<Int32> { make(.swizzle(id, "x")) }
+    public var y: ShaderValue<Int32> { make(.swizzle(id, "y")) }
+    public var z: ShaderValue<Int32> { make(.swizzle(id, "z")) }
+    public var w: ShaderValue<Int32> { make(.swizzle(id, "w")) }
+}
+
+extension ShaderValue where Value == UInt32 {
+    /// A bitwise operation on all 32 bits. A shift of 32 or more yields zero.
+    public func bits(_ operation: MaterialGraph.BitOperation, _ other: Self) -> Self {
+        make(.bits(operation, id, other.id), with: other)
+    }
+
+    /// Reinterprets these bits as a signed integer.
+    public func bitcast() -> ShaderValue<Int32> { make(.bitcast(id)) }
+    /// The number of set bits.
+    public func countOneBits() -> ShaderValue<Int32> { make(.countOneBits(id)) }
+    /// The nearest float. Exact through 16,777,216.
+    public func toFloat() -> ShaderValue<Float> { make(.numericCast(id)) }
 }
 
 extension ShaderValue where Value: ShaderMatrixType {
@@ -442,6 +475,10 @@ public func * <M: ShaderMatrixType>(left: ShaderValue<M>, right: ShaderValue<M>)
 }
 
 public func / (left: ShaderValue<Int32>, right: ShaderValue<Int32>) -> ShaderValue<Int32> {
+    left.make(.divide(left.id, right.id), with: right)
+}
+
+public func / <T: ShaderIntegerType>(left: ShaderValue<T>, right: ShaderValue<T>) -> ShaderValue<T> {
     left.make(.divide(left.id, right.id), with: right)
 }
 

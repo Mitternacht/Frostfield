@@ -43,7 +43,7 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | [`cameras-controls`](#cameras-controls) | 8 | 1 | 0 | 3 | 1 | 0 | 2 | 1 | 0 |
 | [`geometry`](#geometry) | 21 | 2 | 0 | 15 | 1 | 0 | 2 | 3 | 1 |
 | [`materials-textures`](#materials-textures) | 38 | 14 | 0 | 4 | 1 | 0 | 1 | 2 | 1 |
-| [`shader-authoring`](#shader-authoring) | 28 | 15 | 5 | 3 | 0 | 3 | 1 | 1 | 1 |
+| [`shader-authoring`](#shader-authoring) | 29 | 14 | 5 | 3 | 0 | 3 | 1 | 1 | 1 |
 | [`lights-shadows`](#lights-shadows) | 22 | 3 | 0 | 7 | 0 | 2 | 1 | 1 | 1 |
 | [`environment-ibl`](#environment-ibl) | 9 | 0 | 1 | 4 | 0 | 0 | 2 | 2 | 0 |
 | [`animation`](#animation) | 14 | 4 | 0 | 5 | 0 | 1 | 1 | 1 | 1 |
@@ -54,9 +54,9 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | [`interaction-tools`](#interaction-tools) | 4 | 1 | 0 | 4 | 2 | 2 | 1 | 1 | 1 |
 | [`performance-scale`](#performance-scale) | 9 | 2 | 1 | 3 | 1 | 4 | 2 | 3 | 2 |
 | [`xr-platform`](#xr-platform) | 0 | 1 | 0 | 0 | 0 | 5 | 0 | 0 | 1 |
-| **Total** | **201** | **57** | **11** | **122** | **22** | **24** | **34** | **32** | **21** |
+| **Total** | **202** | **56** | **11** | **122** | **22** | **24** | **34** | **32** | **21** |
 
-357 of 524 capabilities are complete, with 111 partial and 56 missing.
+358 of 524 capabilities are complete, with 110 partial and 56 missing.
 
 10 further rows are marked 🌐 inside the area tables, and the platform table lists the browser-only features.
 
@@ -373,7 +373,7 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | Vector math nodes | `dot`, `cross`, `normalize`, `length`, `reflect`, `refract` | `ShaderValue.cross(_:)`, `reflect(_:)`, `refract(_:eta:)`, `faceForward(incident:referenceNormal:)` | ✅ | Includes two- and three-component cross products, reflection, refraction with total internal reflection handling, and face-forward. [Vector direction evidence](../evidence/graphlang.md#vector-directions) |
 | Swizzle and combine | swizzles, `vec3(x, y, z)` | `MaterialGraph.Node.swizzle(_:_:)`, `MaterialGraph.Node.combine(_:)` | ✅ | `ShaderGraphLanguageTests` |
 | Derivatives | `dFdx`, `dFdy`, `fwidth` | `ShaderValue.dFdx()`, `ShaderValue.dFdy()`, `ShaderValue.fwidth()`, `MaterialGraph.Derivative` | ✅ | Screen-space derivatives in raster surface and post-process fragment graphs with stage validation. `ShaderPatternTests`, `ShaderGraphInputTests`. [Graph evidence](../evidence/graphlang.md) |
-| Matrix, integer and bit operations | `inverse`, `transpose`, `bitcast`, `countOneBits` | `MaterialGraph.ValueType.int`, `.matrix3`, `.matrix4`, `ShaderValue.bitcast()`, `countOneBits()`, `toInt()`, `toFloat()`, `ShaderMatrixType`, `MaterialGraph.BitOperation` | 🟡 | Matrix multiplication, transpose, inverse, determinant and column access. Signed 32-bit bitcast, population count and truncating arithmetic. 24-bit unsigned bit operations remain carried in floats. No `uint`, integer vectors, or `mat2`. `ShaderPatternTests`. |
+| Matrix, integer and bit operations | `inverse`, `transpose`, `bitcast`, `countOneBits` | `MaterialGraph.ValueType.uint`, `.int2`, `.int3`, `.int4`, `.matrix2`, `.int`, `.matrix3`, `.matrix4`, `UInt32`, `IntVector2`, `IntVector3`, `IntVector4`, `simd_float2x2`, `ShaderValue.bits(_:_:)`, `bitcast()`, `countOneBits()`, `ShaderMatrixType` | ✅ | Matrix multiplication, transpose, inverse, determinant and column access cover 2 × 2, 3 × 3 and 4 × 4. `UInt32` bitwise and, or, xor and shifts use all 32 bits; a shift of 32 or more yields zero. `IntVector2`, `IntVector3` and `IntVector4` add, multiply and divide componentwise, truncating toward zero. Float `bits` still clamps to 24 bits, because a float cannot hold every 32-bit pattern. An archive that stores a uint, integer-vector or mat2 uniform is version 44. `ShaderPatternTests`. [Graph evidence](../evidence/graphlang.md) |
 | Procedural noise | `mx_noise_float`, `mx_fractal_noise_float`, `mx_worley_noise_float`, `triNoise3D` | `MaterialGraph.Node.latticeNoise(_:position:)`, `MaterialGraph.Node.fractalNoise(_:position:octaves:lacunarity:gain:)`, `MaterialGraph.Node.cellularNoise(position:)` | ✅ | Value and gradient lattice, 1–8 octave fBm, Worley; gradient range GPU-tested, fBm drawn in `ShaderMaterialMapsTests`, cellular only in the Lab ([shader-graphs](../evidence/shader-graphs.md)); `ShaderGraphLanguageTests` |
 | Pattern and oscillator nodes | `checker`, `shapeCircle`, `oscSine` | `ShaderGraphBuilder.checker`, `ShaderGraphBuilder.circle`, `MaterialGraph.Oscillator`, `ShaderValue.oscillated(_:)` | ✅ | Checker pattern, a circle that is 1 inside its radius and 0 outside, and sine, square, triangle and sawtooth oscillators. `ShaderPatternTests`. [Graph evidence](../evidence/graphlang.md) |
 | Color utility nodes | `luminance`, `hue`, `saturation`, `convertColorSpace` | `MaterialGraph.UnaryOperation.luminance`, `MaterialGraph.UnaryOperation.hsvToRGB`, `MaterialGraph.UnaryOperation.srgbToLinear` | ✅ | HSV and sRGB round trips GPU-tested; luminance untested; `ShaderGraphLanguageTests` |
@@ -947,13 +947,13 @@ Typed graphs drive raster PBR, the path tracer, vertex deformation, post-process
   - ✅ Control flow (`shader-authoring`, core)
   - 🟡 Node material family (`shader-authoring`, core)
   - 🟡 Custom shader material (`shader-authoring`, core)
-- **Textures, vector math, normals and displacement, editable uniforms** (8 of 12 ✅)
+- **Textures, vector math, normals and displacement, editable uniforms** (9 of 12 ✅)
   - 🟡 Texture sampling nodes (`shader-authoring`, core)
   - ✅ Uniform nodes and update events (`shader-authoring`, core)
   - ✅ Normal and bump map nodes (`shader-authoring`, core)
   - ✅ Vector math nodes (`shader-authoring`, core)
   - ✅ Derivatives (`shader-authoring`, core)
-  - 🟡 Matrix, integer and bit operations (`shader-authoring`, core)
+  - ✅ Matrix, integer and bit operations (`shader-authoring`, core)
   - ✅ Bump mapping (`materials-textures`, core)
   - 🟡 Extend built-in PBR with custom code (`shader-authoring`, third-party)
 - **Vertex deformation** (0 of 3 ✅)

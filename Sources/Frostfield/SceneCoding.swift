@@ -471,6 +471,15 @@ extension MaterialGraph.Node: Codable {
         switch kind {
         case "scalar": self = .scalar(try container.decode(Float.self, forKey: .value))
         case "integer": self = .integer(Int32(try container.decode(Int32.self, forKey: .value)))
+        case "unsigned": self = .unsigned(try container.decode(UInt32.self, forKey: .value))
+        case "integerVector":
+            let components = try container.decode([Int32].self, forKey: .value)
+            guard (2...4).contains(components.count) else {
+                throw corrupted(container, "An integer vector needs 2, 3, or 4 components.", codingPath: decoder.codingPath)
+            }
+            var lanes = SIMD4<Int32>(repeating: 0)
+            for (index, component) in components.enumerated() { lanes[index] = component }
+            self = .integerVector(lanes, count: components.count)
         case "boolean": self = .boolean(try container.decode(Bool.self, forKey: .value))
         case "color": self = .color(try container.decode(SIMD3<Float>.self, forKey: .value))
         case "vector2": self = .vector2(try container.decode(SIMD2<Float>.self, forKey: .value))
@@ -668,6 +677,10 @@ extension MaterialGraph.Node: Codable {
         switch self {
         case .scalar(let value): try write("scalar"); try container.encode(value, forKey: .value)
         case .integer(let value): try write("integer"); try container.encode(value, forKey: .value)
+        case .unsigned(let value): try write("unsigned"); try container.encode(value, forKey: .value)
+        case .integerVector(let value, let count):
+            try write("integerVector")
+            try container.encode(Array(value.indices.prefix(count).map { value[$0] }), forKey: .value)
         case .boolean(let value): try write("boolean"); try container.encode(value, forKey: .value)
         case .color(let value): try write("color"); try container.encode(value, forKey: .value)
         case .vector2(let value): try write("vector2"); try container.encode(value, forKey: .value)
@@ -819,6 +832,17 @@ extension ShaderUniform: Codable {
         switch type {
         case .int:
             self.init(name, try container.decode(Int32.self, forKey: .integerValue))
+        case .uint:
+            self.init(name, try container.decode(UInt32.self, forKey: .integerValue))
+        case .int2, .int3, .int4:
+            let components = try container.decode([Int32].self, forKey: .integerFieldValues)
+            switch (type, components.count) {
+            case (.int2, 2): self.init(name, IntVector2(components[0], components[1]))
+            case (.int3, 3): self.init(name, IntVector3(components[0], components[1], components[2]))
+            case (.int4, 4): self.init(name, IntVector4(components[0], components[1], components[2], components[3]))
+            default:
+                throw corrupted(container, "Integer vector uniform \"\(name)\" has the wrong component count.", codingPath: decoder.codingPath)
+            }
         case .structure:
             let structure = try container.decode(Int.self, forKey: .structure)
             let layout = try container.decode([Field].self, forKey: .layout)
@@ -832,7 +856,7 @@ extension ShaderUniform: Codable {
                 columns[column].x = Float(bitPattern: UInt32(bitPattern: integers[offset]))
             }
             self.init(name: name, type: .structure, columns: columns, structure: structure, layout: layout)
-        case .scalar, .bool, .vector2, .vector3, .vector4, .matrix3, .matrix4:
+        case .scalar, .bool, .vector2, .vector3, .vector4, .matrix2, .matrix3, .matrix4:
             let header = try container.decode(SIMD4<Float>.self, forKey: .defaultValue)
             switch type {
             case .scalar: self.init(name, header.x)
@@ -840,7 +864,7 @@ extension ShaderUniform: Codable {
             case .vector2: self.init(name, SIMD2(header.x, header.y))
             case .vector3: self.init(name, SIMD3(header.x, header.y, header.z))
             case .vector4: self.init(name, header)
-            case .matrix3, .matrix4:
+            case .matrix2, .matrix3, .matrix4:
                 let columns = try container.decode([SIMD4<Float>].self, forKey: .columns)
                 guard columns.count == type.uniformSlotCount else {
                     throw corrupted(
@@ -855,7 +879,7 @@ extension ShaderUniform: Codable {
                         codingPath: decoder.codingPath
                     )
                 }
-            case .int:
+            case .int, .uint, .int2, .int3, .int4:
                 throw corrupted(container, "An integer uniform is stored as integerValue.", codingPath: decoder.codingPath)
             case .structure:
                 throw corrupted(container, "A struct uniform is stored as columns and layout.", codingPath: decoder.codingPath)
@@ -867,8 +891,20 @@ extension ShaderUniform: Codable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(name, forKey: .name)
         try container.encode(type, forKey: .type)
-        if type == .int {
-            try container.encode(Int32(bitPattern: defaultValue.x.bitPattern), forKey: .integerValue)
+        if type == .int || type == .uint {
+            if type == .uint {
+                try container.encode(defaultValue.x.bitPattern, forKey: .integerValue)
+            } else {
+                try container.encode(Int32(bitPattern: defaultValue.x.bitPattern), forKey: .integerValue)
+            }
+            return
+        }
+        if type.integerLaneCount > 1 {
+            let column = columns[0]
+            let components = (0..<type.integerLaneCount).map { lane in
+                Int32(bitPattern: column[lane].bitPattern)
+            }
+            try container.encode(components, forKey: .integerFieldValues)
             return
         }
         if type == .structure {

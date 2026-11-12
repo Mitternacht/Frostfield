@@ -28,7 +28,7 @@ import simd
 public struct SceneArchive: Sendable, Equatable {
     /// The newest manifest version this build reads and writes. Captures use the
     /// earliest version that can store the scene.
-    public static let formatVersion = 43
+    public static let formatVersion = 44
     /// Maximum root-to-leaf node count. Keeps nested scene values safe to release
     /// on a Swift task stack even though archive traversal itself is iterative.
     public static let maximumHierarchyDepth = 1_024
@@ -219,6 +219,10 @@ public struct SceneArchive: Sendable, Equatable {
         }
         if document.version < 42, document.scene.nodes.contains(where: { $0.staticWorldMatrix != nil }) {
             throw Failure.decoding("a static node requires archive version 42")
+        }
+        if document.version < 44, document.surfaceGraphs.contains(where: \.hasWideNumericUniform)
+            || document.uniforms.contains(where: { $0.declarations.contains(where: \.usesWideNumeric) }) {
+            throw Failure.decoding("uint, integer-vector, and mat2 uniforms require archive version 44")
         }
         if document.version < 43, document.surfaceGraphs.contains(where: \.hasStructUniform)
             || document.uniforms.contains(where: { $0.declarations.contains { $0.type == .structure } })
@@ -695,13 +699,14 @@ struct ArchiveUniforms: Codable {
         var integers: [Int32] = []
         var cursor = 0
         for declaration in declarations {
-            if declaration.type == .int, stored.indices.contains(cursor) {
-                integers.append(Int32(bitPattern: stored[cursor].x.bitPattern))
-                stored[cursor] = .zero
+            if declaration.type.integerLaneCount > 0, stored.indices.contains(cursor) {
+                stored[cursor] = Self.extractIntegers(from: stored[cursor], lanes: declaration.type.integerLaneCount, into: &integers)
             } else if declaration.type == .structure {
                 for column in declaration.integerColumns where stored.indices.contains(cursor + column) {
-                    integers.append(Int32(bitPattern: stored[cursor + column].x.bitPattern))
-                    stored[cursor + column] = .zero
+                    let lanes = declaration.integerLaneCount(at: column)
+                    stored[cursor + column] = Self.extractIntegers(
+                        from: stored[cursor + column], lanes: lanes, into: &integers
+                    )
                 }
             }
             cursor += declaration.columns.count
@@ -709,6 +714,15 @@ struct ArchiveUniforms: Codable {
         self.declarations = declarations
         self.values = stored
         self.integerValues = integers.isEmpty ? nil : integers
+    }
+
+    private static func extractIntegers(from column: SIMD4<Float>, lanes: Int, into integers: inout [Int32]) -> SIMD4<Float> {
+        var column = column
+        for lane in 0..<lanes {
+            integers.append(Int32(bitPattern: column[lane].bitPattern))
+            column[lane] = 0
+        }
+        return column
     }
 
     private enum CodingKeys: String, CodingKey { case declarations, values, integerValues }
@@ -846,7 +860,9 @@ private struct ArchiveCapture {
         let needsVersion2 = clips.contains { $0.propertyTracks != nil } || materials.contains { $0.liveFactors != nil }
         let rig = photometry.rig(lightRig, writer: &writer)
         let lighting = photometry.record
-        let version = if graphs.contains(where: \.hasStructUniform)
+        let version = if graphs.contains(where: \.hasWideNumericUniform)
+            || uniforms.contains(where: { $0.declarations.contains(where: \.usesWideNumeric) }) { 44 }
+        else if graphs.contains(where: \.hasStructUniform)
             || uniforms.contains(where: { $0.declarations.contains { $0.type == .structure } })
             || clips.contains(where: \.animatesExtendedUniform) { 43 }
         else if nodes.contains(where: { $0.staticWorldMatrix != nil }) { 42 }
@@ -1894,27 +1910,58 @@ private struct ArchiveLoader {
                 ))
             case .matrix4:
                 try set.set(declaration.name, to: simd_float4x4(columns: (slots[0], slots[1], slots[2], slots[3])))
-            case .int:
-                let value: Int32
+            case .int, .uint, .int2, .int3, .int4:
+                var column = slots[0]
                 if let integerValues = record.integerValues {
-                    guard integerValues.indices.contains(integerCursor) else {
-                        throw SceneArchive.Failure.invalidReference("integer values of uniform set \(index)")
+                    for lane in 0..<declaration.type.integerLaneCount {
+                        guard integerValues.indices.contains(integerCursor) else {
+                            throw SceneArchive.Failure.invalidReference("integer values of uniform set \(index)")
+                        }
+                        column[lane] = Float(bitPattern: UInt32(bitPattern: integerValues[integerCursor]))
+                        integerCursor += 1
                     }
-                    value = integerValues[integerCursor]
-                    integerCursor += 1
-                } else {
-                    value = Int32(bitPattern: slots[0].x.bitPattern)
                 }
-                try set.setInteger(declaration.name, value)
+                switch declaration.type {
+                case .int:
+                    try set.setInteger(declaration.name, Int32(bitPattern: column.x.bitPattern))
+                case .uint:
+                    try set.setUnsigned(declaration.name, column.x.bitPattern)
+                case .int2:
+                    try set.set(declaration.name, to: IntVector2(
+                        Int32(bitPattern: column.x.bitPattern), Int32(bitPattern: column.y.bitPattern)
+                    ))
+                case .int3:
+                    try set.set(declaration.name, to: IntVector3(
+                        Int32(bitPattern: column.x.bitPattern), Int32(bitPattern: column.y.bitPattern),
+                        Int32(bitPattern: column.z.bitPattern)
+                    ))
+                case .int4:
+                    try set.set(declaration.name, to: IntVector4(
+                        Int32(bitPattern: column.x.bitPattern), Int32(bitPattern: column.y.bitPattern),
+                        Int32(bitPattern: column.z.bitPattern), Int32(bitPattern: column.w.bitPattern)
+                    ))
+                default:
+                    break
+                }
             case .bool: try set.setBoolean(declaration.name, slots[0].x != 0)
+            case .matrix2:
+                try set.set(declaration.name, to: simd_float2x2(columns: (
+                    SIMD2(slots[0].x, slots[0].y), SIMD2(slots[1].x, slots[1].y)
+                )))
             case .structure:
                 if let integerValues = record.integerValues {
                     for column in declaration.integerColumns {
-                        guard integerValues.indices.contains(integerCursor), slots.indices.contains(column) else {
+                        let lanes = declaration.integerLaneCount(at: column)
+                        guard slots.indices.contains(column) else {
                             throw SceneArchive.Failure.invalidReference("integer values of uniform set \(index)")
                         }
-                        slots[column].x = Float(bitPattern: UInt32(bitPattern: integerValues[integerCursor]))
-                        integerCursor += 1
+                        for lane in 0..<lanes {
+                            guard integerValues.indices.contains(integerCursor) else {
+                                throw SceneArchive.Failure.invalidReference("integer values of uniform set \(index)")
+                            }
+                            slots[column][lane] = Float(bitPattern: UInt32(bitPattern: integerValues[integerCursor]))
+                            integerCursor += 1
+                        }
                     }
                 }
                 try set.setStructureColumns(declaration.name, slots)

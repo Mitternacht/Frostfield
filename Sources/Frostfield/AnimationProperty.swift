@@ -147,9 +147,8 @@ public enum AnimationValue: Equatable, Sendable {
         case .structure(let columns, let integerColumns):
             let integers = Set(integerColumns)
             return columns.enumerated().allSatisfy { index, column in
-                let lanes = integers.contains(index)
-                    ? [column.y, column.z, column.w] : [column.x, column.y, column.z, column.w]
-                return lanes.allSatisfy(\.isFinite)
+                if integers.contains(index) { return true }
+                return column.x.isFinite && column.y.isFinite && column.z.isFinite && column.w.isFinite
             }
         default:
             return components?.allSatisfy(\.isFinite) ?? true
@@ -311,6 +310,7 @@ public enum AnimationProperty: Hashable, Sendable, CustomStringConvertible {
                 case .matrix4: .matrix4
                 case .int: .integer
                 case .bool: .boolean
+                case .matrix2, .uint, .int2, .int3, .int4: nil
                 case .structure: .structure(slots: declaration.columns.count, integerColumns: declaration.integerColumns)
                 }
             }

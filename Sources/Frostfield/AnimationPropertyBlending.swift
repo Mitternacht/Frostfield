@@ -183,6 +183,8 @@ extension AnimationMixer {
                 )))
                 case .int: .integer(Int32(bitPattern: value.x.bitPattern))
                 case .bool: .boolean(value.x != 0)
+                case .matrix2, .uint, .int2, .int3, .int4:
+                    throw Failure.valueKindMismatch(property.description)
                 case .structure: .structure(columns: declaration.columns, integerColumns: declaration.integerColumns)
                 }
                 switch try blends[property]?.resolve(rest: rest) ?? rest {

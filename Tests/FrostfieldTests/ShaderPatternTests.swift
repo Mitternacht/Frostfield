@@ -605,6 +605,43 @@ struct ShaderPatternTests {
         }
     }
 
+    @Test("Unsigned 32-bit operations, integer vectors, and mat2 evaluate on the GPU")
+    func wideIntegersAndMat2() throws {
+        let marker = "wide-integer-mat2-7a2c"
+        let graph = try BufferShaderGraph(fieldCount: 3) { b in
+            let masked = b.constant(UInt32(0xFF00_0001)).bits(.and, b.constant(UInt32(0x8000_0001)))
+            let high = masked.bits(.shiftRight, b.constant(UInt32(24))).toFloat() / 128
+            let low = masked.bits(.and, b.constant(UInt32(0xFF))).toFloat()
+            let shifted = b.uniform("Bits", UInt32(1)).bits(.shiftLeft, b.constant(UInt32(31)))
+            let top = shifted.bits(.shiftRight, b.constant(UInt32(24))).toFloat() / 128
+            let sum = b.constant(IntVector2(3, -2)) + b.constant(IntVector2(1, 4))
+            let quotient = b.constant(IntVector2(-7, 5)) / b.constant(IntVector2(2, 2))
+            let basis = b.constant(simd_float2x2(columns: (SIMD2(2, 0), SIMD2(0, 0.5))))
+            let scaled = basis * b.constant(SIMD2<Float>(0.25, 0.4))
+            let inverse = b.constant(simd_float2x2(columns: (SIMD2(2, 0), SIMD2(0, 4)))).inverse()
+            let recovered = inverse * b.constant(SIMD2<Float>(1, 1))
+            return [
+                0: b.vector(high, low, sum.x.toFloat(), sum.y.toFloat()).named(marker),
+                1: b.vector(quotient.x.toFloat(), quotient.y.toFloat(), scaled.x, scaled.y),
+                2: b.vector(recovered.x, recovered.y, top, b.constant(Float(0))),
+            ]
+        }
+        let source = try graph.metalFunction(named: "wide_probe")
+        #expect(source.contains("frostfield_graph_uint_bits"), "\(source)")
+        #expect(source.contains("float2x2"), "\(source)")
+        let uniforms = try ShaderUniforms(graph.uniforms)
+        let fields = try probe.run(graph, elements: [[.zero, .zero, .zero]], uniforms: uniforms)[0]
+        #expect(fields[0] == SIMD4(1, 1, 4, 2), "bits and sum \(fields[0])")
+        #expect(fields[1].x == -3 && fields[1].y == 2, "quotient \(fields[1])")
+        #expect(abs(fields[1].z - 0.5) < 1e-4 && abs(fields[1].w - 0.2) < 1e-4, "mat2 \(fields[1])")
+        #expect(abs(fields[2].x - 0.5) < 1e-4 && abs(fields[2].y - 0.25) < 1e-4, "inverse \(fields[2])")
+        #expect(fields[2].z == 1, "shift \(fields[2].z)")
+        try uniforms.setUnsigned("Bits", 0)
+        let cleared = try probe.run(graph, elements: [[.zero, .zero, .zero]], uniforms: uniforms)[0]
+        #expect(cleared[2].z == 0)
+        #expect(uniforms.unsigned(named: "Bits") == 0)
+    }
+
     @Test("Derivatives measure per-pixel change in post-processing and are rejected outside fragment stages")
     func derivatives() throws {
         let fixture = try PostProcessFixture()

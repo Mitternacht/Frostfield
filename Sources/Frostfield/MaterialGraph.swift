@@ -38,12 +38,18 @@ public struct MaterialGraph: Sendable {
         case vector2
         case vector3
         case vector4
+        /// A 2 × 2 float matrix in column-major order.
+        case matrix2
         /// A 3 × 3 float matrix in column-major order.
         case matrix3
         /// A 4 × 4 float matrix in column-major order.
         case matrix4
         /// A signed 32-bit integer.
         case int
+        /// An unsigned 32-bit integer.
+        case uint
+        /// A vector of signed 32-bit integers.
+        case int2, int3, int4
         /// A boolean. Comparisons and branches can read it directly.
         case bool
         /// A declared struct. The struct's index lives beside the node; this case only
@@ -55,23 +61,43 @@ public struct MaterialGraph: Sendable {
 
         public var componentCount: Int {
             switch self {
-            case .scalar: 1
-            case .vector2: 2
-            case .vector3: 3
-            case .vector4: 4
+            case .scalar, .int, .uint, .bool: 1
+            case .vector2, .int2: 2
+            case .vector3, .int3: 3
+            case .vector4, .int4, .matrix2: 4
             case .matrix3: 9
             case .matrix4: 16
-            case .int, .bool: 1
             case .structure: 0
             }
         }
 
         /// Whether the type is a matrix. Only matrix nodes accept matrix operands.
-        public var isMatrix: Bool { self == .matrix3 || self == .matrix4 }
+        public var isMatrix: Bool { self == .matrix2 || self == .matrix3 || self == .matrix4 }
+
+        /// Signed or unsigned integers, including integer vectors. Their uniform lanes
+        /// store bit patterns, which may be NaN when read as floats.
+        public var isInteger: Bool {
+            switch self {
+            case .int, .uint, .int2, .int3, .int4: true
+            default: false
+            }
+        }
+
+        /// Components of one uniform slot that store integer bits. Zero for other types.
+        var integerLaneCount: Int {
+            switch self {
+            case .int, .uint: 1
+            case .int2: 2
+            case .int3: 3
+            case .int4: 4
+            default: 0
+            }
+        }
 
         /// Float4 slots in a uniform buffer. A matrix uses one slot per column.
         var uniformSlotCount: Int {
             switch self {
+            case .matrix2: 2
             case .matrix3: 3
             case .matrix4: 4
             case .structure: 0
@@ -95,9 +121,14 @@ public struct MaterialGraph: Sendable {
             case .vector2: "float2"
             case .vector3: "float3"
             case .vector4: "float4"
+            case .matrix2: "float2x2"
             case .matrix3: "float3x3"
             case .matrix4: "float4x4"
             case .int: "int"
+            case .uint: "uint"
+            case .int2: "int2"
+            case .int3: "int3"
+            case .int4: "int4"
             case .bool: "bool"
             case .structure: "void"
             }
@@ -121,6 +152,10 @@ public struct MaterialGraph: Sendable {
         case scalar(Float)
         /// A signed 32-bit integer constant.
         case integer(Int32)
+        /// An unsigned 32-bit integer constant.
+        case unsigned(UInt32)
+        /// A constant vector of two, three, or four signed integers. `count` is 2, 3, or 4.
+        case integerVector(SIMD4<Int32>, count: Int)
         /// A boolean constant.
         case boolean(Bool)
         /// A vector3 constant, usually a linear RGB color.

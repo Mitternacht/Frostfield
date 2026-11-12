@@ -280,8 +280,11 @@ GPU shades with the same pattern.
   as `integerValue`, and an archive stores the live integers in `integerValues`,
   because those bits do not survive a JSON float. An integer declaration may use
   those bits as its default. Float scalar uniforms still occupy one slot and read
-  `.x` with no bitcast. There is no unsigned integer or integer vector. The float
-  `bits` path still clamps to 24-bit unsigned values. `AnimationTrack.integer`
+  `.x` with no bitcast. `UInt32` stores the same kind of bit pattern and its
+  `bits` operations use all 32 bits. A shift of 32 or more yields zero. Float
+  `bits` still clamps to 0...16,777,215, because a float cannot hold every
+  pattern. `IntVector2`, `IntVector3` and `IntVector4` do componentwise
+  arithmetic, and division truncates toward zero. `AnimationTrack.integer`
   and `AnimationTrack.boolean` step an integer or boolean uniform.
 - A struct is a named list of fields. A field is a scalar, vector, matrix, int,
   bool, or an earlier struct. `make` builds one and `field` reads it back. A
@@ -294,10 +297,11 @@ GPU shades with the same pattern.
   whole packed value. Float graphs that declare no struct emit no struct type.
 - A matrix uniform is one float4 slot per column, column-major, then any later
   uniforms. Scalar and vector uniforms keep one slot each, so a graph that
-  declares none of these matrices binds the same buffer as before. There is no
-  2 × 2 matrix type. `AnimationTrack.matrix3` and `AnimationTrack.matrix4`
+  declares none of these matrices binds the same buffer as before. A 2 × 2
+  matrix uses two slots, each storing one column in xy. `AnimationTrack.matrix3` and `AnimationTrack.matrix4`
   interpolate every component. An archive that stores a struct uniform or an
-  integer, matrix, or struct uniform track is version 43.
+  integer, matrix, or struct uniform track is version 43. An archive that stores
+  a uint, integer-vector or 2 × 2 matrix uniform is version 44.
 - The clock reaches graphs as 32-bit floats. After t seconds the oscillator
   phase carries about t × 2⁻²² radians of rounding.
 - Parallax reads the red channel and clamps the view's z to 0.05.

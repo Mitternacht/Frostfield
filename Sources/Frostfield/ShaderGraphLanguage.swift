@@ -326,6 +326,17 @@ public struct ShaderUniform: Hashable, Sendable {
     public enum Field: Hashable, Sendable, Codable {
         case value(name: String, type: MaterialGraph.ValueType)
         case group(name: String, fields: [Field])
+
+        var usesWideNumeric: Bool {
+            switch self {
+            case .value(_, let type):
+                switch type {
+                case .uint, .int2, .int3, .int4, .matrix2: true
+                default: false
+                }
+            case .group(_, let fields): fields.contains(where: \.usesWideNumeric)
+            }
+        }
     }
 
     public let name: String
@@ -358,6 +369,39 @@ public struct ShaderUniform: Hashable, Sendable {
 
     public init(_ name: String, _ value: Int32) {
         self.init(name: name, type: .int, value: SIMD4(Float(bitPattern: UInt32(bitPattern: value)), 0, 0, 0))
+    }
+
+    public init(_ name: String, _ value: UInt32) {
+        self.init(name: name, type: .uint, value: SIMD4(Float(bitPattern: value), 0, 0, 0))
+    }
+
+    public init(_ name: String, _ value: IntVector2) {
+        self.init(name: name, type: .int2, columns: [Self.integerColumn(value.x, value.y, 0, 0)])
+    }
+
+    public init(_ name: String, _ value: IntVector3) {
+        self.init(name: name, type: .int3, columns: [Self.integerColumn(value.x, value.y, value.z, 0)])
+    }
+
+    public init(_ name: String, _ value: IntVector4) {
+        self.init(name: name, type: .int4, columns: [Self.integerColumn(value.x, value.y, value.z, value.w)])
+    }
+
+    public init(_ name: String, _ value: simd_float2x2) {
+        self.init(
+            name: name, type: .matrix2,
+            columns: [
+                SIMD4(value.columns.0.x, value.columns.0.y, 0, 0),
+                SIMD4(value.columns.1.x, value.columns.1.y, 0, 0),
+            ]
+        )
+    }
+
+    static func integerColumn(_ x: Int32, _ y: Int32, _ z: Int32, _ w: Int32) -> SIMD4<Float> {
+        SIMD4(
+            Float(bitPattern: UInt32(bitPattern: x)), Float(bitPattern: UInt32(bitPattern: y)),
+            Float(bitPattern: UInt32(bitPattern: z)), Float(bitPattern: UInt32(bitPattern: w))
+        )
     }
 
     public init(_ name: String, _ value: Bool) {
@@ -410,7 +454,7 @@ public struct ShaderUniform: Hashable, Sendable {
             for field in fields {
                 switch field {
                 case .value(_, let type):
-                    if type == .int { found.append(cursor) }
+                    if type.integerLaneCount > 0 { found.append(cursor) }
                     cursor += type.uniformSlotCount
                 case .group(_, let nested):
                     walk(nested)
@@ -421,12 +465,38 @@ public struct ShaderUniform: Hashable, Sendable {
         return found
     }
 
+    /// How many lanes of an integer column store integer bits.
+    func integerLaneCount(at column: Int) -> Int {
+        var cursor = 0
+        func walk(_ fields: [Field]) -> Int? {
+            for field in fields {
+                switch field {
+                case .value(_, let type):
+                    if cursor == column { return type.integerLaneCount }
+                    cursor += type.uniformSlotCount
+                case .group(_, let nested):
+                    if let found = walk(nested) { return found }
+                }
+            }
+            return nil
+        }
+        return walk(layout) ?? 1
+    }
+
+    var usesWideNumeric: Bool {
+        switch type {
+        case .uint, .int2, .int3, .int4, .matrix2: true
+        case .structure: layout.contains(where: \.usesWideNumeric)
+        default: false
+        }
+    }
+
     /// Float lanes are finite. Integer lanes may be any bit pattern; their unused lanes are zero.
     func valuesAreFinite(_ columns: [SIMD4<Float>]) -> Bool {
         let integers = Set(integerColumns)
         return columns.enumerated().allSatisfy { index, column in
-            let lanes = integers.contains(index) ? [column.y, column.z, column.w] : [column.x, column.y, column.z, column.w]
-            return lanes.allSatisfy(\.isFinite)
+            if integers.contains(index) { return true }
+            return column.x.isFinite && column.y.isFinite && column.z.isFinite && column.w.isFinite
         }
     }
 
@@ -435,7 +505,7 @@ public struct ShaderUniform: Hashable, Sendable {
     public static func == (lhs: ShaderUniform, rhs: ShaderUniform) -> Bool {
         guard lhs.name == rhs.name, lhs.type == rhs.type, lhs.structure == rhs.structure,
               lhs.layout == rhs.layout, lhs.columns.count == rhs.columns.count else { return false }
-        if lhs.type == .int || lhs.type == .structure {
+        if lhs.type.isInteger || lhs.type == .structure {
             return zip(lhs.columns, rhs.columns).allSatisfy(Self.sameBits)
         }
         return lhs.columns == rhs.columns
@@ -446,7 +516,7 @@ public struct ShaderUniform: Hashable, Sendable {
         hasher.combine(type)
         hasher.combine(structure)
         hasher.combine(layout)
-        if type == .int || type == .structure {
+        if type.isInteger || type == .structure {
             for column in columns {
                 hasher.combine(column.x.bitPattern)
                 hasher.combine(column.y.bitPattern)
@@ -616,10 +686,10 @@ public struct ShaderStruct: Hashable, Sendable, Codable {
 extension MaterialGraph.ValueType {
     func storedColumn(_ value: SIMD4<Float>) -> SIMD4<Float> {
         switch self {
-        case .scalar, .int, .bool: SIMD4(value.x, 0, 0, 0)
-        case .vector2: SIMD4(value.x, value.y, 0, 0)
-        case .vector3, .matrix3: SIMD4(value.x, value.y, value.z, 0)
-        case .vector4, .matrix4, .structure: value
+        case .scalar, .int, .uint, .bool: SIMD4(value.x, 0, 0, 0)
+        case .vector2, .int2, .matrix2: SIMD4(value.x, value.y, 0, 0)
+        case .vector3, .int3, .matrix3: SIMD4(value.x, value.y, value.z, 0)
+        case .vector4, .int4, .matrix4, .structure: value
         }
     }
 }

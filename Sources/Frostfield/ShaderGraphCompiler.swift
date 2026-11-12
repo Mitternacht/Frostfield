@@ -450,7 +450,7 @@ struct ShaderProgram: Hashable, Sendable {
         /// Float scalars and vectors. Integers and bools have their own operations.
         func requireFloatOperand(_ input: NodeID) throws -> ValueType {
             let actual = try visit(input)
-            guard actual != .int, actual != .bool, actual != .structure else {
+            guard !actual.isInteger, actual != .bool, actual != .structure else {
                 throw Failure.typeMismatch(node: id, input: input, expected: .scalar, actual: actual)
             }
             return actual
@@ -505,6 +505,15 @@ struct ShaderProgram: Hashable, Sendable {
             return .scalar
         case .integer:
             return .int
+        case .unsigned:
+            return .uint
+        case .integerVector(_, let count):
+            switch count {
+            case 2: return .int2
+            case 3: return .int3
+            case 4: return .int4
+            default: throw Failure.invalidDeclaration("An integer vector needs 2, 3, or 4 components.")
+            }
         case .boolean:
             return .bool
         case .color(let value):
@@ -620,14 +629,14 @@ struct ShaderProgram: Hashable, Sendable {
             let right = try visit(b)
             if left == right { return left }
             // A float scalar scales vectors. It does not scale an integer; that would be `int * float`.
-            if right == .scalar, left != .int { return left }
-            if left == .scalar, right != .int, right != .bool { return right }
+            if right == .scalar, !left.isInteger { return left }
+            if left == .scalar, !right.isInteger, right != .bool { return right }
             throw Failure.typeMismatch(node: id, input: b, expected: left, actual: right)
         case .divide(let dividend, let divisor):
             let type = try visit(dividend)
-            if type == .int {
-                try require(divisor, .int)
-                return .int
+            if type.isInteger {
+                try require(divisor, type)
+                return type
             }
             guard type != .bool, type != .structure else {
                 throw Failure.typeMismatch(node: id, input: dividend, expected: .scalar, actual: type)
@@ -727,8 +736,24 @@ struct ShaderProgram: Hashable, Sendable {
             for bound in [fromMinimum, fromMaximum, toMinimum, toMaximum] { try require(bound, .scalar) }
             return type
         case .swizzle(let input, let components):
-            let source = try requireFloatOperand(input)
-            guard let count = swizzleCount(components, sourceComponents: source.componentCount),
+            let source = try visitAny(input)
+            guard let count = swizzleCount(components, sourceComponents: source.componentCount) else {
+                throw Failure.invalidSwizzle(node: id, components: components)
+            }
+            if source.isInteger {
+                if source == .uint {
+                    guard count == 1 else { throw Failure.invalidSwizzle(node: id, components: components) }
+                    return .uint
+                }
+                switch count {
+                case 1: return .int
+                case 2: return .int2
+                case 3: return .int3
+                case 4: return .int4
+                default: throw Failure.invalidSwizzle(node: id, components: components)
+                }
+            }
+            guard !source.isMatrix, source != .bool, source != .structure,
                   let type = ValueType(componentCount: count) else {
                 throw Failure.invalidSwizzle(node: id, components: components)
             }
@@ -900,32 +925,35 @@ struct ShaderProgram: Hashable, Sendable {
             }
             return .vector3
         case .bits(_, let a, let b):
-            try require(a, .scalar)
-            try require(b, .scalar)
-            return .scalar
+            let type = try visitAny(a)
+            try require(b, type)
+            guard type == .scalar || type == .uint else {
+                throw Failure.typeMismatch(node: id, input: a, expected: .uint, actual: type)
+            }
+            return type
         case .bitcast(let input):
             switch try visitAny(input) {
-            case .scalar: return .int
+            case .scalar, .uint: return .int
             case .int: return .scalar
             case let actual:
                 throw Failure.typeMismatch(node: id, input: input, expected: .scalar, actual: actual)
             }
         case .countOneBits(let input):
             let source = try visitAny(input)
-            guard source == .scalar || source == .int else {
+            guard source == .scalar || source == .int || source == .uint else {
                 throw Failure.typeMismatch(node: id, input: input, expected: .scalar, actual: source)
             }
             return .int
         case .numericCast(let input):
             switch try visitAny(input) {
             case .scalar: return .int
-            case .int: return .scalar
+            case .int, .uint: return .scalar
             case let actual:
                 throw Failure.typeMismatch(node: id, input: input, expected: .scalar, actual: actual)
             }
         case .hash(let input):
             let source = try visit(input)
-            guard source != .int, source != .bool, source != .structure else {
+            guard !source.isInteger, source != .bool, source != .structure else {
                 throw Failure.typeMismatch(node: id, input: input, expected: .scalar, actual: source)
             }
             return .scalar
@@ -933,12 +961,19 @@ struct ShaderProgram: Hashable, Sendable {
             try require(pixel, .vector2)
             return .scalar
         case .matrix(let columns):
-            guard columns.count == 3 || columns.count == 4 else { throw Failure.invalidMatrix(id) }
-            for column in columns { try require(column, columns.count == 3 ? .vector3 : .vector4) }
-            return columns.count == 3 ? .matrix3 : .matrix4
+            guard (2...4).contains(columns.count) else { throw Failure.invalidMatrix(id) }
+            let columnType: ValueType = columns.count == 2 ? .vector2 : columns.count == 3 ? .vector3 : .vector4
+            for column in columns { try require(column, columnType) }
+            switch columns.count {
+            case 2: return .matrix2
+            case 3: return .matrix3
+            default: return .matrix4
+            }
         case .matrixMultiply(let a, let b):
             let left = try requireMatrix(a)
             switch (left, try visitAny(b)) {
+            case (.matrix2, .matrix2): return .matrix2
+            case (.matrix2, .vector2): return .vector2
             case (.matrix3, .matrix3): return .matrix3
             case (.matrix3, .vector3): return .vector3
             case (.matrix4, .matrix4): return .matrix4
@@ -956,9 +991,13 @@ struct ShaderProgram: Hashable, Sendable {
             }
         case .matrixColumn(let input, let index):
             let type = try requireMatrix(input)
-            let count = type == .matrix3 ? 3 : 4
+            let count = type == .matrix2 ? 2 : type == .matrix3 ? 3 : 4
             guard (0..<count).contains(index) else { throw Failure.invalidMatrix(id) }
-            return count == 3 ? .vector3 : .vector4
+            switch count {
+            case 2: return .vector2
+            case 3: return .vector3
+            default: return .vector4
+            }
         case .constructStruct(let index, let fields):
             guard declarations.structs.indices.contains(index) else { throw Failure.invalidStruct(id) }
             let structure = declarations.structs[index]
@@ -997,7 +1036,7 @@ struct ShaderProgram: Hashable, Sendable {
 
     static func inputs(of node: Node) -> [NodeID] {
         switch node {
-        case .scalar, .integer, .boolean, .color, .vector2, .vector4, .parameter, .uv, .normal, .worldPosition, .input, .uniform:
+        case .scalar, .integer, .unsigned, .integerVector, .boolean, .color, .vector2, .vector4, .parameter, .uv, .normal, .worldPosition, .input, .uniform:
             []
         case .sampleTexture(_, let coordinates), .sampleScene(let coordinates), .sampleDepth(let coordinates):
             [coordinates]
@@ -1115,6 +1154,10 @@ struct ShaderProgram: Hashable, Sendable {
         switch nodes[id] {
         case .scalar(let value): return Self.literal(value)
         case .integer(let value): return "int(\(value))"
+        case .unsigned(let value): return "uint(\(value)u)"
+        case .integerVector(let value, let count):
+            let parts = [value.x, value.y, value.z, value.w].prefix(count).map { "int(\($0))" }
+            return "int\(count)(\(parts.joined(separator: ", ")))"
         case .boolean(let value): return value ? "true" : "false"
         case .color(let value): return "float3(\(Self.literal(value.x)), \(Self.literal(value.y)), \(Self.literal(value.z)))"
         case .vector2(let value): return "float2(\(Self.literal(value.x)), \(Self.literal(value.y)))"
@@ -1175,7 +1218,13 @@ struct ShaderProgram: Hashable, Sendable {
         case .subtract(let a, let b): return "\(n(a)) - \(n(b))"
         case .multiply(let a, let b): return "\(n(a)) * \(n(b))"
         case .divide(let a, let b):
-            if types[id] == .int { return "\(n(b)) != 0 ? \(n(a)) / \(n(b)) : 0" }
+            if types[id].isInteger {
+                let zero = "\(types[id].metalType)(0)"
+                if types[id].componentCount == 1 {
+                    return "\(n(b)) != \(zero) ? \(n(a)) / \(n(b)) : \(zero)"
+                }
+                return "select(\(zero), \(n(a)) / \(n(b)), \(n(b)) != \(zero))"
+            }
             return "frostfield_graph_finite(\(n(b))) && \(n(b)) != 0.0f ? \(n(a)) / \(n(b)) : \(t)(0)"
         case .mix(let a, let b, let factor): return "mix(\(n(a)), \(n(b)), saturate(\(n(factor))))"
         case .sine(let input): return "sin(\(n(input)))"
@@ -1321,12 +1370,18 @@ struct ShaderProgram: Hashable, Sendable {
             }
         case .bits(let operation, let a, let b):
             let code = MaterialGraph.BitOperation.allCases.firstIndex(of: operation)!
+            if types[a] == .uint {
+                return "frostfield_graph_uint_bits(\(n(a)), \(n(b)), \(code)u)"
+            }
             return "frostfield_graph_bits(\(n(a)), \(n(b)), \(code)u)"
         case .bitcast(let input):
+            if types[input] == .uint { return "as_type<int>(\(n(input)))" }
             return "as_type<\(t)>(\(n(input)))"
         case .countOneBits(let input):
+            if types[input] == .uint { return "int(popcount(\(n(input))))" }
             return "int(popcount(as_type<uint>(\(n(input)))))"
         case .numericCast(let input):
+            if types[input] == .uint { return "float(\(n(input)))" }
             if type == .int {
                 return "frostfield_graph_finite(\(n(input))) ? int(\(n(input))) : 0"
             }
@@ -1363,6 +1418,9 @@ struct ShaderProgram: Hashable, Sendable {
     /// One non-struct uniform value starting at `slot`.
     private func uniformLiteral(_ type: ValueType, slot: Int) -> String {
         switch type {
+        case .matrix2:
+            let columns = (0..<2).map { "frostfield_graph_uniform(resources, \(slot + $0)u).xy" }
+            return "float2x2(\(columns.joined(separator: ", ")))"
         case .matrix3:
             let columns = (0..<3).map { "frostfield_graph_uniform(resources, \(slot + $0)u).xyz" }
             return "float3x3(\(columns.joined(separator: ", ")))"
@@ -1371,6 +1429,14 @@ struct ShaderProgram: Hashable, Sendable {
             return "float4x4(\(columns.joined(separator: ", ")))"
         case .int:
             return "as_type<int>(frostfield_graph_uniform(resources, \(slot)u).x)"
+        case .uint:
+            return "as_type<uint>(frostfield_graph_uniform(resources, \(slot)u).x)"
+        case .int2:
+            return "as_type<int2>(frostfield_graph_uniform(resources, \(slot)u).xy)"
+        case .int3:
+            return "as_type<int3>(frostfield_graph_uniform(resources, \(slot)u).xyz)"
+        case .int4:
+            return "as_type<int4>(frostfield_graph_uniform(resources, \(slot)u))"
         case .bool:
             return "frostfield_graph_uniform(resources, \(slot)u).x != 0.0f"
         case .structure:
@@ -1460,7 +1526,7 @@ struct ShaderProgram: Hashable, Sendable {
                 }
                 continue
             }
-            let finite = uniform.type == .int || uniform.columns.allSatisfy { column in
+            let finite = uniform.type.isInteger || uniform.columns.allSatisfy { column in
                 column.x.isFinite && column.y.isFinite && column.z.isFinite && column.w.isFinite
             }
             guard finite else {
@@ -1907,6 +1973,16 @@ struct ShaderProgram: Hashable, Sendable {
         return float(result & 0xFFFFFFu);
     }
 
+    static inline uint frostfield_graph_uint_bits(uint x, uint y, uint operation) {
+        switch (operation) {
+            case 0u: return x & y;
+            case 1u: return x | y;
+            case 2u: return x ^ y;
+            case 3u: return y < 32u ? x << y : 0u;
+            default: return y < 32u ? x >> y : 0u;
+        }
+    }
+
     static inline float2 frostfield_graph_rotate_uv(float2 uv, float angle, float2 center) {
         float2 d = uv - center;
         float c = cos(angle);
@@ -1952,6 +2028,13 @@ struct ShaderProgram: Hashable, Sendable {
 
     static inline float4 frostfield_graph_triplanar_blend(float3 w, float4 x, float4 y, float4 z) {
         return x * w.x + y * w.y + z * w.z;
+    }
+
+    static inline float2x2 frostfield_graph_inverse(float2x2 m) {
+        float det = m[0].x * m[1].y - m[0].y * m[1].x;
+        if (!frostfield_graph_finite(det) || det == 0.0f) return float2x2(0.0f);
+        float scale = 1.0f / det;
+        return float2x2(float2(m[1].y, -m[0].y) * scale, float2(-m[1].x, m[0].x) * scale);
     }
 
     static inline float3x3 frostfield_graph_inverse(float3x3 m) {
