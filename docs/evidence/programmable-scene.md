@@ -114,3 +114,21 @@ projection, predicted device pose when available, a dedicated target, and
 reversed depth. Interactive dismissal and launcher restoration, stereo,
 tracking, and comfort still need physical Vision Pro coverage.
 [Apple Compositor Services guide](https://developer.apple.com/documentation/compositorservices/drawing-fully-immersive-content-using-metal)
+
+## SwiftUI draw loop, post chain, and uniform hooks
+
+`FrostfieldSceneView.renderLoop(.onChange)` draws when the graph, clear color,
+resolution, or drawable size changes. `.continuous` keeps the display link
+running while the view is active. `postChain` sends the RGBA16Float scene
+through `SceneFrameEncoder` into the drawable. `graphClocks` advances the
+listed uniforms from the display interval. `ShaderUniforms.setFrameUpdate` and
+`setObjectUpdate` run when a draw snapshots those uniforms. Editing an
+`InstanceSet` or a uniform does not by itself ask for another frame. The
+path-tracing host does not run the post chain.
+
+`xcodebuild` with Metal API Validation, without the Xcode bridge. macOS:
+`Test run with 6 tests in 2 suites passed after 0.001 seconds` for
+`RenderScheduleTests` and `ShaderUniformUpdateTests`, and
+`Test run with 4 tests in 1 suite passed after 0.021 seconds` for
+`DrawableResolutionTests`. iPad Pro (M5) simulator: the same suites passed
+after 0.003 seconds and 0.563 seconds.

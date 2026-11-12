@@ -38,7 +38,7 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 
 | Area | Core ✅ | Core 🟡 | Core ❌ | Addons ✅ | Addons 🟡 | Addons ❌ | Third-party ✅ | Third-party 🟡 | Third-party ❌ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [`renderer`](#renderer) | 20 | 3 | 3 | 1 | 0 | 2 | 0 | 1 | 1 |
+| [`renderer`](#renderer) | 20 | 3 | 3 | 1 | 0 | 2 | 1 | 0 | 1 |
 | [`scene-graph`](#scene-graph) | 13 | 4 | 0 | 2 | 0 | 0 | 1 | 2 | 0 |
 | [`cameras-controls`](#cameras-controls) | 8 | 1 | 0 | 3 | 1 | 0 | 2 | 1 | 0 |
 | [`geometry`](#geometry) | 21 | 2 | 0 | 15 | 1 | 0 | 2 | 3 | 1 |
@@ -54,9 +54,9 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 | [`interaction-tools`](#interaction-tools) | 4 | 1 | 0 | 4 | 2 | 2 | 1 | 1 | 1 |
 | [`performance-scale`](#performance-scale) | 9 | 2 | 1 | 3 | 1 | 4 | 2 | 3 | 2 |
 | [`xr-platform`](#xr-platform) | 0 | 1 | 0 | 0 | 0 | 5 | 0 | 0 | 1 |
-| **Total** | **200** | **58** | **11** | **122** | **22** | **24** | **33** | **33** | **21** |
+| **Total** | **200** | **58** | **11** | **122** | **22** | **24** | **34** | **32** | **21** |
 
-355 of 524 capabilities are complete, with 113 partial and 56 missing.
+356 of 524 capabilities are complete, with 112 partial and 56 missing.
 
 10 further rows are marked 🌐 inside the area tables, and the platform table lists the browser-only features.
 
@@ -109,7 +109,7 @@ Rows say whether a feature works in the raster renderer, the path tracer, or bot
 
 | Capability | Three.js API | Frostfield API | Status | Evidence / gaps |
 | --- | --- | --- | :---: | --- |
-| Declarative UI integration with shader hooks | @react-three/fiber v10 `<Canvas>`, `useUniforms`, `useNodes` | `FrostfieldSceneView(commandQueue:graph:colorPixelFormat:shadowMap:onError:)`, `FrostfieldSceneView(renderer:scene:onError:)` | 🟡 | SwiftUI view redraws when the graph value changes; `InstanceSet` and uniform edits do not request a redraw; HDR display supports wide-gamut output; a continuous loop, post chain and uniform hooks remain open; [programmable-scene](../evidence/programmable-scene.md) |
+| Declarative UI integration with shader hooks | @react-three/fiber v10 `<Canvas>`, `useUniforms`, `useNodes` | `FrostfieldSceneView`, `FrostfieldSceneView.renderLoop(_:)`, `FrostfieldSceneView.postChain(_:)`, `FrostfieldSceneView.graphClocks(_:)`, `ShaderUniforms.setFrameUpdate(_:)`, `ShaderUniforms.setObjectUpdate(_:)` | ✅ | The view redraws when the graph, clear color, resolution, or drawable size changes. Instance and uniform edits do not request a redraw. `renderLoop(.continuous)` draws while the view is active. `postChain` grades the RGBA16Float scene into the drawable. `graphClocks` steps clocks from the display interval, and frame and object hooks edit uniform values when a draw snapshots them. The path-tracing view does not run the post chain. HDR display keeps wide-gamut output. `DrawableResolutionTests`, `RenderScheduleTests`, `ShaderUniformUpdateTests`. [Programmable scene evidence](../evidence/programmable-scene.md) |
 | Streamed Gaussian splats mixed with meshes | @sparkjsdev/spark `SplatMesh` | — | ❌ |  |
 
 <a id="scene-graph"></a>
