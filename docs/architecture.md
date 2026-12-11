@@ -1,26 +1,44 @@
 # Frostfield architecture
 
-Status: proposed design, 2026-11-08. The initial repository contains planning documents only: no package manifest, source, tests, CI implementation, or renderer. Types, target names, and contracts become public only after their implementation fixtures validate them.
+The `Frostfield` target owns scene data and Metal rendering. The optional
+`FrostfieldSwiftUI` target wraps it in a native Metal view.
 
 ## Boundaries
 
-Frostfield turns application-supplied scene intent into Metal rendering work. Its core must work without SwiftUI, UIKit, a window, or a display loop supplied by an application UI framework. The first presentation integration is a UIKit `MTKView`; SwiftUI wraps that host after its lifecycle behavior is established. macOS is initially a core compilation environment, not a supported presentation integration.
+Frostfield's renderer will turn application-supplied scene intent into Metal work. The
+core stays independent of AppKit, UIKit, SwiftUI, and application view update
+frequency. Each FrostfieldLab host supplies the drawable and render pass to the
+same package renderer and shader.
+
+| Platform | Triangle presentation |
+|---|---|
+| macOS | AppKit `MTKView` controller in a SwiftUI window |
+| iOS and iPadOS | UIKit `MTKView` controller in a UIKit window scene |
+| visionOS | UIKit `MTKView` controller in a native SwiftUI window with a single raster view |
+
+Windowed stereo and immersive rendering are later presentation work. For an immersive
+Metal host, Compositor Services supplies frame timing and eye textures. Qualify that
+path separately on Vision Pro. [Apple's immersive Metal guide](https://developer.apple.com/documentation/compositorservices/drawing-fully-immersive-content-using-metal)
 
 The future structure has three responsibilities:
 
 | Responsibility | Owns | Does not own |
 |---|---|---|
-| Scene description | Geometry, transforms, cameras, materials, lighting/effect parameters, stable identities | UIKit views or Metal submission timing |
+| Scene description | Geometry, transforms, cameras, materials, lighting and effect parameters, stable identities | Native views or Metal submission timing |
 | Rendering implementation | Device capabilities, prepared pipelines, resource pools, render passes, scheduling, GPU lifetime | Native control semantics or application navigation |
 | Presentation adapters | Drawable size, visibility/lifecycle signals, native layout and input integration | A separate simulation/render loop or per-frame scene reconstruction |
 
-Initially these boundaries can be internal files in one package target. Split targets when an actual independent consumer needs them. `FrostfieldUIKit` and `FrostfieldSwiftUI` are proposed optional products, not currently shipped adapters. Adapters depend on the core; the core never imports its adapters.
+The SwiftUI target depends on the core. It retains a coordinator per prepared
+renderer, sends updated scene values to it, and draws on demand. The core
+also accepts a caller-owned Metal command buffer for offscreen use.
 
 ## Rendering approach
 
 Start with a conventional `MTLCommandQueue` triangle and a bounded number of frames in flight. Use the same fixture for a Metal 4 spike. Metal 4 is a backend candidate, not a user-facing promise of superior performance. Apple documents incremental adoption and independent Metal 4 command types alongside shared resource types. Runtime OS availability and GPU capability checks must agree before using a path. [Metal 4 core API](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api), [feature detection](https://developer.apple.com/documentation/metal/detecting-gpu-features-and-metal-software-versions).
 
-Metal 4 supports A14/M1 and later hardware, but support for the API does not mean every optional feature has the same limits. In particular, do not infer device support from the package's iOS 26 deployment target. [Apple's Metal 4 overview](https://developer.apple.com/videos/play/wwdc2025/205/), [feature tables](https://developer.apple.com/metal/capabilities/).
+Metal 4 supports A14/M1 and later hardware, and optional features have their own limits.
+Check support for each required GPU capability independently of the package deployment
+targets. Record simulator and physical-device results separately. [Apple's Metal 4 overview](https://developer.apple.com/videos/play/wwdc2025/205/), [feature tables](https://developer.apple.com/metal/capabilities/)
 
 Compare Satin with the minimal implementation in an isolated, bounded experiment. Examine shader escape hatches, resource ownership, dependency cost, licenses, and same-scene timings. The experimental common interface must not freeze the public architecture before either implementation has proven useful. The original [Hi-Rez/Satin](https://github.com/Hi-Rez/Satin) repository was archived on April 15, 2025; [Fabric-Project/Satin](https://github.com/Fabric-Project/Satin) is a candidate to revalidate, not a dependency already selected. Its inspected manifest uses tools 6.2, Swift 5 language mode, C++17, and no declared external package dependencies; its MIT license retains Hi-Rez copyright. Test integration with a Swift 6 consumer and record the exact evaluated revision. See [research spikes](research-spikes.md).
 
@@ -30,7 +48,11 @@ The first renderer needs ordered passes, not a general-purpose render-graph comp
 
 Native hosts follow the main actor's UI rules. Rendering receives a stable state snapshot or an explicit update batch; its exact representation is established by the transform/material fixtures. The UI should not publish thousands of particle positions or drive individual GPU updates through SwiftUI state.
 
-Every native host derives size, display scale, lifecycle, and placement from its own view/window/scene context. Compute drawable dimensions from local bounds and `traitCollection.displayScale`; respect safe areas and live resizing. Do not use `UIScreen.main`, an application-wide window assumption, or a singleton render host. Two scenes must be able to resize, move between displays, pause, and resume independently.
+Every native host derives size, display scale, lifecycle, and placement from its own
+view and scene. On macOS, use the AppKit view's backing coordinates. On UIKit hosts,
+use local bounds and `traitCollection.displayScale`. Respect safe areas and live
+resizing. Give each window its own host and drawable state so two scenes can resize,
+move between displays, pause, and resume independently.
 
 A render owner serializes mutation of its device-specific caches and frame resources. GPU resource safety is separate from Swift actor isolation: a CPU task finishing does not mean the GPU has stopped reading its buffer. Every reusable resource needs a bounded ownership path from acquisition through submission to completion. Do not mark Metal resources broadly `Sendable` simply to silence compiler diagnostics.
 
@@ -40,13 +62,62 @@ Never block the main thread waiting for a drawable or an available frame slot. A
 
 ## Creative API progression
 
+The implemented mesh path uses right-handed coordinates and column vectors.
+The camera looks down local negative Z. The model matrix is `T * R * S` and
+clip coordinates use projection times inverse camera transform times model.
+The camera takes vertical field of view in radians and finite positive clip
+distances with `near < far`. The projection maps that interval to Metal depth
+`[0, 1]`.
+
+Mesh vertices upload as consecutive `float4` position, normal, and UV slots.
+The stride is 48 bytes and the offsets are 0, 16, and 32. Indices are UInt32.
+Vertex buffer 0 holds the packed vertices. Buffers 1, 2, and 3 hold the clip
+matrix, the inverse transpose for normals, and the world matrix respectively.
+Custom fragments may read the normal, top-left UV, and world position varyings
+as `float3 [[user(frostfield_normal)]]`, `float2 [[user(frostfield_uv)]]`,
+and `float3 [[user(frostfield_world_position)]]`. The renderer validates
+one read-only `float4` at fragment buffer 0 when it prepares a custom pipeline.
+Custom materials return premultiplied linear RGBA.
+
+Offscreen frames use linear sRGB and premultiplied RGBA16Float. A frame reports
+readiness, dimensions, device, and a monotonic ID. The pool submits producer and
+consumer work on its own queue and keeps the texture leased through GPU
+completion. Retained frames continue to occupy a slot.
+
 The first composition path is a camera plus transformed indexed geometry and a prepared material. Expose a documented shader binding contract so app authors can invent materials without waiting for a catalogue of effects. Add one directional Lambert light, one bounded particle emitter, and one full-screen post-process as separate slices.
 
 Define matrix order, coordinate handedness, depth conventions, units, alpha handling, and color conversion once and test them with deterministic fixtures. Invalid geometry, shader functions, or incompatible bindings should produce actionable errors before unsafe work is encoded. Avoid a public type for every internal implementation detail.
 
-A typed material graph, physically based lighting, loaders, animation systems, and editors are future design problems. A small working shader API should inform them.
+Scene nodes compose world transforms as parent times local. Traversal preserves
+the supplied sibling order and rejects duplicate IDs and invalid transforms.
+Multiple nodes can share one prepared mesh. The graph validates each draw before
+encoding all meshes into a single color and depth pass.
 
-The first usable v0.1 stops at camera/transforms, indexed geometry, unlit/custom material shaders, and a verified UIKit sample host. It requires its own clean-consumer and physical-device qualification at Checkpoint C. Lighting, particles, post-processing, public texture export, SwiftUI hosting, and GlassWeave interoperability are independent later milestones; their absence does not block that limited release. Any offscreen operation used by the Satin experiment is internal evidence about a backend, not a public texture API.
+Picking unprojects a top-left normalized point through the camera's clip
+planes. It tests front-facing indexed triangles and returns the nearest hit
+in world units from the near plane. Equal distances prefer depth-first node
+order, then triangle index. Native hosts convert clicks or touches to the
+drawable's normalized coordinates. The current picker scans the scene's
+triangles on demand.
+
+Image textures decode to oriented, top-left RGBA8 sRGB with straight alpha.
+Textured fragments sample linear color, apply tint, and premultiply the
+result. OBJ and glTF loaders produce validated indexed geometry before any
+Metal allocation. OBJ converts its texture coordinates to the common top-left
+convention. glTF UVs use that convention directly.
+
+Keyframe tracks target scene node IDs and interpolate translation, rotation,
+and scale. Applying a clip returns a graph snapshot, leaving the source
+available for the next sample. A directional shadow map uses a depth pass
+on the caller's queue before the shared color pass. The metallic-roughness
+material uses a directional light and ambient term.
+
+The first usable v0.1 covers camera and transforms, indexed geometry, unlit and
+custom materials, and native sample hosts with recorded qualification. Checkpoint C
+requires clean-consumer builds and physical-device evidence for the configurations
+advertised. Public texture exchange and GlassWeave interoperability follow in
+separate milestones. Keep offscreen operations in the Satin comparison internal
+until a consumer demonstrates the needed public contract.
 
 ## GlassWeave interoperability
 
@@ -86,7 +157,7 @@ The integration target is a coherent native app with programmable graphics and c
 ## Language decision
 
 Use Swift for CPU implementation and native APIs, MSL for custom GPU work, and a
-small verified C-compatible data-layout boundary when needed. The proposed
+small verified C-compatible data-layout boundary when needed. The
 manifest baseline is Swift tools 6.2 with Swift 6 language mode. See the
 [language strategy](language-strategy.md)
 for toolchain distinctions, layout tests, ownership rules, foreign-language

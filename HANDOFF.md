@@ -1,8 +1,8 @@
-# Frostfield: implementation handoff for Claude
+# Frostfield implementation handoff
 
-Prepared 2026-11-08. This repository contains a plan, not an implementation.
-There is no Swift package, renderer, shader, app, test suite, or active CI yet.
-The user deliberately reserved implementation for Claude.
+The shared Swift and Metal package powers programmable meshes and the optional
+effects in FrostfieldLab. The lab builds for native macOS, iOS/iPadOS, and
+windowed visionOS. [Scene and effects evidence](docs/evidence/programmable-scene.md)
 
 ## Read in order
 
@@ -13,17 +13,16 @@ The user deliberately reserved implementation for Claude.
 5. [Verification and performance protocol](docs/validation.md).
 6. [Ordered implementation tasks](tasks/todo.md) — the only completion checklist.
 
-Read the [language strategy](docs/language-strategy.md) before creating the package.
-It specifies Swift CPU code, MSL shaders, a verified data-layout boundary, and gates
-for adding C/C++ or Rust.
+Before adding GPU code, read the [language strategy](docs/language-strategy.md) for
+Swift CPU code, MSL shaders, CPU/GPU data layout, and the criteria for adding C/C++
+or Rust.
 
 ## Product intent
 
-Build a Swift and Metal creative-graphics framework with programmable scenes,
-procedural geometry, custom materials, lights, particles, animation, and
-post-processing. The eventual user should be able to invent a visual, not only
-select a preset. Keep the graphics API independent of SwiftUI and UIKit.
-Native UI adapters host it without owning its render loop.
+Build a Swift and Metal graphics framework with the creative breadth of Three.js.
+Authors should be able to compose scene graphs, geometry, cameras, materials, and
+effects, then extend them with their own shaders. Keep the graphics API independent
+of AppKit, UIKit, and SwiftUI. Native hosts supply drawables and lifecycle signals.
 
 The companion [GlassWeave](https://github.com/Mitternacht/GlassWeave) repository
 owns glass surfaces and interaction. Its integration proof is the first priority
@@ -32,16 +31,15 @@ Frostfield work can run independently when a separate implementer is available.
 
 ## Start here
 
-Start with **FF-01** in the task list to establish the package and build baseline.
-Then use **FF-02–FF-03** for the smallest runnable UIKit/Metal fixture and its
-lifecycle, following each task's evidence requirements. Avoid creating the
-entire proposed module tree, a universal renderer interface, or scene DSL first.
-Split implementation into additional subtasks if a task exceeds a focused session.
+Continue qualification from the task list. The native Mac lifecycle and the
+programmable scene have local evidence. Run the Mac lab for development and
+record simulator and physical-device evidence separately. The conventional
+Metal renderer is the current path after the bounded backend probes.
+[Lifecycle results](docs/evidence/render-lifecycle.md)
 
-The first useful Frostfield checkpoint is a real render host that behaves
-correctly through resize, inactivity, and teardown, followed by recorded backend
-choices. A full engine is not the first checkpoint. The later developer preview
-must prove a composed scene and custom shader, not just an animated triangle.
+The first checkpoint is a render host that behaves correctly through resize,
+inactivity, and teardown. Use that fixture for the backend comparisons. The
+developer preview then adds a composed mesh scene and custom shader.
 
 The limited standalone v0.1 candidate is the programmable core through FF-08
 plus Checkpoint C's clean-consumer and physical-device qualification. Later
@@ -53,14 +51,13 @@ effects and GlassWeave interoperability do not block that independent release.
 | --- | --- |
 | Independent public repository; MIT license | Internal file names and target decomposition |
 | Swift-first API, Metal rendering, native presentation | Metal 4 adoption and compatibility policy |
-| UIKit/MTKView first, optional SwiftUI adapter | Custom renderer versus a bounded Satin-backed approach |
-| Proposed first release targets iOS/iPadOS 26 | Which physical devices qualify and which quality tiers ship |
+| Native AppKit and UIKit Metal hosts, with SwiftUI windows on macOS and visionOS | Custom renderer versus a bounded Satin-backed approach |
+| macOS, iOS, iPadOS, and visionOS 27.0 or later | Which configurations qualify for release and which quality tiers ship |
 | No GlassWeave scene dependency; no premature shared core | Extraction of a small Metal product after two real consumers exist |
 
-Platform and toolchain choices are recorded defaults, not a claim that they were
-explicitly chosen by the user or already tested. Revisit a default with a written
-reason if source evidence or measurements invalidate it. Keep Swift language
-mode separate from the minimum compiler/toolchain version.
+Use Xcode 27 with the macOS, iOS, and visionOS 27 SDKs. The visionOS lab uses a
+single raster view in a window. Treat stereo and immersive Compositor Services
+as later presentation work.
 
 ## Working contract
 
@@ -72,21 +69,20 @@ creation operation can be handled as a documented bootstrap limitation; regular
 project editing and verification still use native Xcode tools.
 
 Use short, reviewable slices. Test observable behavior, resource lifetimes, and
-failure paths; do not add a suite that merely asserts a scaffold exists. Add CI
-when there is code to build and meaningful tests to run. Keep API examples tied
-to code that actually compiles. Do not add release tags or performance claims
-before their acceptance gates pass.
+failure paths. Add focused CI test jobs with the first testable behavior. Keep
+API examples tied to code that actually compiles. Do not add release tags or
+performance claims before their acceptance gates pass.
 
 At each checkpoint record the commit, Xcode/SDK versions, destination, build and
 test results, visual evidence, and any missing physical-device evidence. Keep
 failed checks visible. A simulator cannot satisfy a physical-device performance
 gate. Update the task list only after its stated verification passes.
 
-## Suggested Claude kickoff
+## Suggested implementation kickoff
 
 > Read AGENTS.md and HANDOFF.md, then the linked plan, architecture, experiments,
 > validation protocol, and task list. Implement Frostfield in dependency order,
-> beginning with FF-01 and the rendering-evidence checkpoint. Use the required
+> starting with the first open acceptance item in the task list. Use the required
 > Apple skills and native Xcode MCP tools. Keep interfaces experimental until
 > working fixtures establish them. Record evidence and update the task list as
 > each slice passes. Preserve GlassWeave's independence and avoid expanding the

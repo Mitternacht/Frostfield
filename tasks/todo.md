@@ -1,31 +1,34 @@
 # Frostfield implementation tasks
 
-All tasks below are planned. This planning repository contains no package manifest, source, tests, or CI implementation. Follow [the plan](plan.md) and [validation requirements](../docs/validation.md). Use the native Xcode MCP workflow for project edits, builds, runs, diagnostics, and tests. Proposed paths are provisional; adjust them when a working slice reveals better boundaries. If a slice grows beyond five files or one focused session, split it before implementation.
+Follow [the plan](plan.md) and [validation requirements](../docs/validation.md). Use the native Xcode MCP workflow for project edits, builds, runs, diagnostics, and tests. Proposed paths are provisional; adjust them when a working slice reveals better boundaries. If a slice grows beyond five files or one focused session, split it before implementation.
 
 ## FF-01 — Create the package and build baseline
 
-Create the Swift package during implementation. The current repository is documentation only; do not mistake this task for work already completed.
+The package foundation is recorded in [build baseline evidence](../docs/evidence/build-baseline.md).
 
 **Acceptance criteria**
-- [ ] `Package.swift` declares tools version 6.2, Swift 6 language mode, iOS 26 and macOS 26, and one initial `Frostfield` library product with no GlassWeave dependency.
-- [ ] A minimal source file gives the target a buildable module without speculative public APIs, fake renderer behavior, or meaningless placeholder tests.
-- [ ] The chosen Xcode/SDK and an actual successful package build are recorded; a compatible macOS CI build checks compilation without claiming GPU validation.
+- [x] `Package.swift` declares tools version 6.2, Swift 6 language mode, iOS, macOS, and visionOS 27.0, and one `Frostfield` library product with no GlassWeave dependency.
+- [x] The target was bootstrapped as a buildable module without speculative public APIs, fake renderer behavior, or placeholder tests.
+- [x] The chosen Xcode/SDK and successful package builds are recorded; CI is configured for compilation checks on a compatible hosted runner.
 
 **Verification:** Use Xcode MCP to open/build the package on an available destination, inspect diagnostics, and record toolchain/version. Verify manifest platform parsing with that toolchain. Record compiler version, SDK, Swift language mode, default actor isolation, and the selected MSL dialect separately; follow `docs/language-strategy.md`. CI must choose an Xcode version supporting the declared SDKs, fail clearly when unavailable, and avoid claiming device performance. Add tests when real behavior exists.
 
 **Dependencies:** None. **Scope:** M, four files.
 **Likely files:** `Package.swift`, `Sources/Frostfield/Frostfield.swift`, `.github/workflows/ci.yml`, `docs/evidence/build-baseline.md`.
 
-## FF-02 — Render one triangle in a UIKit host
+## FF-02 — Render one triangle across the native hosts
 
-Create the smallest iOS example that displays Metal output through `MTKView`, using a conventional Metal queue and no public scene API.
+Display the same Metal output through `MTKView` in native macOS, iOS/iPadOS, and visionOS windows. Use a conventional Metal queue and develop on the native Mac destination.
+
+See [triangle fixture evidence](../docs/evidence/triangle-fixture.md).
 
 **Acceptance criteria**
-- [ ] A colored triangle appears on a physical iPhone or iPad using the package's renderer.
-- [ ] A missing Metal device or pipeline error produces an explicit failure state instead of a crash or blank success.
-- [ ] Shader source is packaged reproducibly and the example resolves the correct library.
+- [x] A colored triangle appears in the native macOS lab and on the iPhone and Apple Vision Pro simulators.
+- [ ] A colored triangle appears on a physical iPhone or iPad and on Apple Vision Pro using the package's renderer. Deferred to platform qualification.
+- [x] A missing Metal device or pipeline error produces an explicit failure state instead of a crash or blank success.
+- [x] Shader source is packaged reproducibly and the example resolves the correct library.
 
-**Verification:** Xcode build and run; inspect the triangle and failure-state fixture; retain the device/OS/build record and one capture. Simulator is a supplementary smoke check.
+**Verification:** Xcode build and run. Inspect the triangle and failure states and retain the destination, OS, build record, and capture. Record Mac, simulator, and mobile hardware checks separately.
 
 **Dependencies:** FF-01. **Scope:** M, five files.
 **Likely files:** `Examples/FrostfieldLab/FrostfieldLab.xcodeproj/project.pbxproj`, `Examples/FrostfieldLab/App.swift`, `Examples/FrostfieldLab/SceneViewController.swift`, `Sources/Frostfield/Renderer.swift`, `Sources/Frostfield/Shaders/Triangle.metal`.
@@ -34,15 +37,19 @@ Create the smallest iOS example that displays Metal output through `MTKView`, us
 
 Add resize, inactive/hidden pause, and explicit requested-versus-continuous drawing to the triangle fixture.
 
+See [lifecycle evidence](../docs/evidence/render-lifecycle.md).
+
 **Acceptance criteria**
-- [ ] Rotation, safe-area changes, and iPad window resizing update drawable dimensions from local bounds and `traitCollection.displayScale`, without `UIScreen.main` or a singleton render host.
+- [x] The Mac lab redraws after resize, pauses when minimized, and keeps drawable size and submission state independent for two windows.
+- [x] Swift Testing covers invalidation, pause and resume, a bounded missing drawable retry, and the single frame slot.
+- [ ] Each host updates drawable dimensions using its own view and window context. Verify Mac resize and backing scale changes, UIKit rotation and safe areas, and iPadOS and visionOS window resizing.
 - [ ] Inactive or hidden content submits no recurring work; a still scene redraws only after invalidation.
 - [ ] A bounded in-flight policy handles unavailable drawables without blocking the main thread or reusing busy resources.
 
 **Verification:** Xcode run through resize, background/foreground, and hide/show sequences; inspect submission counters and GPU trace; run focused policy tests for pause/resume and backpressure transitions. With two scenes, resize and deactivate one while confirming the other's scale, resources, and rendering continue independently; exercise display changes where hardware permits.
 
-**Dependencies:** FF-02. **Scope:** M, five files.
-**Likely files:** `Sources/Frostfield/Renderer.swift`, `Sources/Frostfield/RenderSchedule.swift`, `Examples/FrostfieldLab/SceneViewController.swift`, `Tests/FrostfieldTests/RenderScheduleTests.swift`, `Package.swift`.
+**Dependencies:** FF-02 native Mac render check. **Scope:** M, five files.
+**Likely files:** `Sources/Frostfield/Renderer.swift`, `Sources/Frostfield/RenderSchedule.swift`, `Examples/FrostfieldLab/FrostfieldLab/TriangleViewController.swift`, `Tests/FrostfieldTests/RenderScheduleTests.swift`, `Package.swift`.
 
 ### Checkpoint A — Host foundation
 
@@ -52,8 +59,11 @@ Add resize, inactive/hidden pause, and explicit requested-versus-continuous draw
 
 Timebox a Metal 4 version of the same triangle to one focused spike. Keep it experimental until the support and lifetime costs are understood.
 
+[Metal backend decision and reproducible probe](../docs/decisions/metal-backend.md)
+
 **Acceptance criteria**
-- [ ] The report records API/GPU requirements and a runtime capability decision, including unsupported devices.
+- [x] The report records API/GPU requirements and a runtime capability decision, including unsupported devices.
+- [x] The offscreen comparison matches the conventional renderer byte for byte on the M4 Max.
 - [ ] Identical visuals are compared with conventional Metal on the same physical device and settings.
 - [ ] The report explains allocator reuse, residency, synchronization, complexity, and the chosen next step; missing measurements remain explicitly missing.
 
@@ -66,10 +76,12 @@ Timebox a Metal 4 version of the same triangle to one focused spike. Keep it exp
 
 Timebox a Satin-backed version of the same small scene to one focused spike behind a local experimental interface. Investigate a dependency without making it part of the package's public contract. The original Hi-Rez repository was archived on April 15, 2025; evaluate the Fabric-Project candidate instead and recheck its maintenance at implementation time. Its currently inspected manifest uses Swift tools 6.2, Swift 5 language mode, and C++17, so explicitly test the Swift 6 consumer/concurrency boundary. Follow [the research spike scorecard](../docs/research-spikes.md).
 
+[Satin feasibility and adoption decision](../docs/decisions/renderer-foundation.md)
+
 **Acceptance criteria**
 - [ ] Both candidates render one transformed indexed mesh using a custom MSL shader, export the resulting offscreen texture, and present it through the same UIKit host at equivalent settings; these are experimental operations, not production APIs.
 - [ ] The comparison verifies the exported texture's readiness/lifetime and a Swift 6 clean-consumer build, and records packaging, license obligations, dependency footprint, maintenance, and measured cost.
-- [ ] A documented decision removes unused experimental code from shipping targets and does not expose the comparison interface publicly.
+- [x] Satin remains an isolated experiment and the documented adoption decision keeps it out of the package.
 
 **Verification:** Xcode build/run of the isolated experiment in a clean Swift 6 consumer; inspect the custom-shader output and exported texture using a fixed color/geometry fixture, including read-before-write/reuse hazards. Inspect the resolved dependency revision and upstream license; collect a matched trace or mark measurement unavailable. If the one-session feasibility pass cannot establish these operations, record the blocker and repair scope; do not pass the dependency-adoption gate based on a built-in triangle alone.
 
@@ -84,10 +96,12 @@ Timebox a Satin-backed version of the same small scene to one focused spike behi
 
 Add only the transform and camera data needed to position the existing primitive. Establish a consistent coordinate convention before a larger scene graph.
 
+[Programmable scene evidence](../docs/evidence/programmable-scene.md)
+
 **Acceptance criteria**
-- [ ] One primitive can translate, rotate, and scale under a perspective camera using app-supplied state.
-- [ ] Coordinate handedness, matrix order, depth range, and near/far validation are documented.
-- [ ] Camera or transform updates do not reconstruct stable GPU resources or require SwiftUI.
+- [x] One primitive can translate, rotate, and scale under a perspective camera using app-supplied state.
+- [x] Coordinate handedness, matrix order, depth range, and near/far validation are documented.
+- [x] Camera and transform updates reuse the prepared mesh and pipeline.
 
 **Verification:** Xcode build/run of deterministic poses; focused Swift Testing cases for transform composition and invalid projection inputs; compare known screen positions. Verify the first uploaded transform record with host size/alignment/offset/stride assertions and a distinctive-value GPU round-trip; split this into a prerequisite subtask if packaging the shared layout exceeds this slice.
 
@@ -99,9 +113,9 @@ Add only the transform and camera data needed to position the existing primitive
 Introduce one indexed mesh representation and a procedural cube fixture. Reuse the camera and transform path rather than adding an asset loader.
 
 **Acceptance criteria**
-- [ ] A cube with consistent winding and normals renders correctly under the documented coordinate convention.
-- [ ] Invalid indices or incompatible attribute layouts fail with useful diagnostics before encoding unsafe work.
-- [ ] Repeated transform-only updates reuse the mesh buffers.
+- [x] A cube with consistent winding and normals renders correctly under the documented coordinate convention.
+- [x] Invalid indices and nonfinite vertex data fail before GPU encoding. The typed vertex API fixes the attribute layout.
+- [x] Repeated transform-only updates reuse the mesh buffers.
 
 **Verification:** Xcode build/run with wireframe or diagnostic coloring; focused geometry tests for index bounds and normals; inspect buffer-allocation counters during animation.
 
@@ -113,9 +127,9 @@ Introduce one indexed mesh representation and a procedural cube fixture. Reuse t
 Create the first material binding contract from a working built-in unlit material and a caller-supplied shader fixture.
 
 **Acceptance criteria**
-- [ ] An app supplies a shader function and documented parameters to shade the existing mesh.
-- [ ] Missing functions or incompatible bindings produce actionable errors; parameter updates reuse prepared pipelines.
-- [ ] The custom and built-in material paths use the same rendering/lifetime rules without requiring a material graph.
+- [x] An app supplies a shader function and documented parameters to shade the existing mesh.
+- [x] Missing functions and incompatible bindings produce actionable errors. Parameter updates reuse the prepared pipeline.
+- [x] The custom and built-in material paths use the same encoding and lifetime rules.
 
 **Verification:** Xcode build/run with a time-varying color material; exercise invalid-function and binding cases; confirm no pipeline creation during warmed-up parameter animation.
 
@@ -125,10 +139,10 @@ Create the first material binding contract from a working built-in unlit materia
 ### Checkpoint C — Standalone v0.1 qualification
 
 - [ ] FF-01–FF-08 render a deterministic programmable mesh scene with camera/transforms and unlit/custom shaders, pass focused tests and GPU validation, and expose only API justified by the fixture.
-- [ ] A clean consuming app resolves only Frostfield at the candidate revision, loads packaged shaders, and runs the UIKit example without sibling repositories, development-only paths, or GlassWeave. Record installation, error/lifecycle behavior, and the scoped supported-device matrix.
+- [ ] A clean consuming app resolves only Frostfield at the candidate revision, loads packaged shaders, and runs native macOS, iOS/iPadOS, and visionOS windowed fixtures without sibling repositories, development-only paths, or GlassWeave. Record installation, error and lifecycle behavior, and the scoped supported-device matrix.
 - [ ] Run the physical-device recipe in `docs/validation.md` on this core fixture, establish and meet named-device CPU/GPU/memory/idle budgets, and complete that document's release checklist. Save scoped evidence as `docs/evidence/v0.1-core-qualification.md`; record any unavailable measurements as incomplete gates.
 
-This is the first usable release boundary. A limited v0.1 may ship here independently of GlassWeave and FF-09–FF-15. Its scope is camera/transforms, indexed geometry, unlit/custom material shaders, and the UIKit sample host. Lighting, particles, post-processing, a public texture-export contract, and a SwiftUI adapter remain explicitly planned. The experimental export in FF-05 validates a candidate backend, not a shipped offscreen API. This qualification needs its own measured baseline; do not defer it to FF-14. Split fixes discovered by the qualification into focused tasks before accepting the gate.
+This is the first usable release boundary. A limited v0.1 may ship here independently of GlassWeave and FF-09–FF-15. Its scope is camera/transforms, indexed geometry, unlit/custom material shaders, and native windowed sample hosts. Lighting, particles, post-processing, a public texture-export contract, and a reusable SwiftUI adapter remain planned. The experimental export in FF-05 validates a candidate backend. This qualification needs its own measured baseline. Split fixes discovered by the qualification into focused tasks before accepting the gate.
 
 The following tasks are optional later milestones and do not block the limited v0.1.
 
@@ -137,9 +151,10 @@ The following tasks are optional later milestones and do not block the limited v
 Add a single directional Lambert light as the first composable lighting slice.
 
 **Acceptance criteria**
-- [ ] Light direction and intensity affect the cube predictably in linear working color space.
-- [ ] Rotated or non-uniformly scaled geometry uses correct normal transforms.
-- [ ] The API describes this limited lighting model without implying physically based rendering or shadows.
+- [x] The prepared Lambert material renders a directional-light cube in the native Mac fixture.
+- [x] GPU readback verifies linear light intensity for front and back lighting.
+- [x] The rotated, non-uniformly scaled cube matches the expected transformed normal.
+- [x] The API documents the directional Lambert model and its parameters.
 
 **Verification:** Xcode build/run at known light directions and scales; capture reference images with fixed camera, exposure, and shader parameters.
 
@@ -151,9 +166,10 @@ Add a single directional Lambert light as the first composable lighting slice.
 Implement one deterministic emitter with a fixed maximum particle capacity, reusing existing scheduling and material conventions.
 
 **Acceptance criteria**
-- [ ] A seeded emitter animates a fixed-capacity set of particles through a compute/update and draw sequence.
-- [ ] Producer/consumer GPU ordering is explicit, with no per-frame readback or capacity growth.
-- [ ] Pause/resume and large time deltas have defined behavior without unstable jumps or allocation spikes.
+- [x] The seeded, fixed-capacity GPU emitter renders in the expanded lab.
+- [x] A seeded emitter animates a fixed-capacity set of particles through a compute update and draw sequence.
+- [x] The emitter uses one queue and a persistent state buffer. GPU readback tests verify equal seeds at equal time steps.
+- [x] Zero delta skips the update and large deltas are capped. The lab pauses its simulation with its draw schedule.
 
 **Verification:** Xcode build/run plus GPU validation; compare equal-seed/equal-time reference frames; inspect dispatch ordering and memory during a sustained run.
 
@@ -169,9 +185,9 @@ Implement one deterministic emitter with a fixed maximum particle capacity, reus
 Add a single full-screen color-grade pass to an offscreen scene render. This establishes pass composition without designing a general render-graph system.
 
 **Acceptance criteria**
-- [ ] The grade can be enabled, bypassed, and parameterized without changing geometry or materials.
-- [ ] Intermediate textures are reused, resize safely, and avoid read/write feedback hazards.
-- [ ] Sampling, alpha handling, and display conversion preserve known reference colors when bypassed.
+- [x] The grade can be enabled, bypassed, and parameterized without changing geometry or materials.
+- [x] The lab reuses a separate offscreen texture until drawable size changes.
+- [x] GPU readback verifies the bypass colors and premultiplied alpha.
 
 **Verification:** Xcode build/run with color-chart and moving-scene fixtures; inspect pass ordering and allocations; compare bypass output against the direct path.
 
@@ -183,23 +199,23 @@ Add a single full-screen color-grade pass to an offscreen scene render. This est
 Expose a narrow offscreen-output path suitable for an external consumer such as GlassWeave, independently of a UI host.
 
 **Acceptance criteria**
-- [ ] Output specifies device, dimensions, format, color/alpha convention, UV mapping, and frame identity.
-- [ ] Readiness and consumer completion prevent reuse or destruction while either producer or consumer still uses the texture.
-- [ ] Resize, no-free-slot, and stale-frame behavior are deterministic; unsupported cross-device/queue use fails explicitly.
+- [x] Output specifies device, dimensions, format, color and alpha convention, UV mapping, and frame identity.
+- [x] Delayed producer and consumer GPU tests verify that leases prevent reuse until completion.
+- [x] The pool handles saturation and resize. Retained old frames remain valid, and foreign output frames are rejected.
 
 **Verification:** Xcode build/run a delayed-consumer fixture with GPU validation; focused lifetime-policy tests; use known color quadrants and frame stamps to check orientation, color, and ordering.
 
 **Dependencies:** FF-08; use FF-11's offscreen path if available. **Scope:** M, five files.
 **Likely files:** `Sources/Frostfield/TextureOutput.swift`, `Sources/Frostfield/Renderer.swift`, `Tests/FrostfieldTests/TextureLifetimeTests.swift`, `Examples/FrostfieldLab/TextureConsumerFixture.swift`, `docs/architecture.md`.
 
-## FF-13 — Add an optional SwiftUI host
+## FF-13 — Package an optional SwiftUI host
 
-Wrap the proven UIKit host with a thin adapter while retaining its renderer and scheduler across ordinary SwiftUI updates.
+Offer a thin reusable adapter around the proven native views while retaining each host's renderer and scheduler across ordinary SwiftUI updates.
 
 **Acceptance criteria**
-- [ ] Scene state reaches the existing renderer without per-frame view reconstruction or a second render loop.
+- [x] A native button changes scene state through the retained renderer and on-demand SwiftUI host.
 - [ ] Identity changes, resizing, and teardown create and release the expected number of renderer instances.
-- [ ] Native overlays remain accessible and interactive; the adapter does not make the core depend on SwiftUI.
+- [x] The native overlay responds to iPhone touch and Mac accessibility actions. SwiftUI lives in its own package target.
 
 **Verification:** Load matching Xcode SwiftUI guidance; Xcode build/run a state-update and navigation fixture; inspect instance/submission counters and native overlay interaction.
 
@@ -214,6 +230,9 @@ Wrap the proven UIKit host with a thin adapter while retaining its renderer and 
 
 Instrument and profile the expanded reference fixture for a later release, then fix only the largest evidenced resource or scheduling problem within this slice. Split additional fixes into new tasks. This supplements the scoped v0.1 measurements at Checkpoint C; it does not postpone or replace them.
 
+An eight-second Mac trace captured no process-specific GPU submissions.
+The sustained measurements remain open. [Diagnostic results](../docs/evidence/programmable-scene.md)
+
 **Acceptance criteria**
 - [ ] The record contains the required physical-device timing, memory, thermal, idle, and interaction measurements.
 - [ ] Frame-rate/quality choices and numeric acceptance budgets are set from evidence for named devices; unmet budgets remain open.
@@ -227,6 +246,9 @@ Instrument and profile the expanded reference fixture for a later release, then 
 ## FF-15 — Feed a Frostfield frame to GlassWeave
 
 Use an example app with local package dependencies to connect the two real implementations without adding a library dependency cycle.
+
+The sibling GlassWeave checkout at `181c846` contains planning documents.
+The custom-surface integration and external texture consumer remain dependencies.
 
 **Acceptance criteria**
 - [ ] A Frostfield-rendered moving texture drives a custom GlassWeave surface while native controls remain responsive.
@@ -249,3 +271,31 @@ Use an example app with local package dependencies to connect the two real imple
 - [ ] Dependency license obligations, public API docs, failure behavior, and known limitations match the shipped contents. Complete the release checklist in `docs/validation.md` before tagging.
 
 Run this checkpoint when a later release advertises the expanded effects/integration scope. Checkpoint C already permits a qualified, standalone limited v0.1; GlassWeave interoperability never blocks a Frostfield-only release that does not advertise it. Split any corrective implementation work into additional focused tasks. Every published capability needs working code and linked evidence; unimplemented roadmap work stays unchecked.
+
+## FF-16 — Compose and pick a scene
+
+- [x] Nested nodes inherit parent transforms and preserve their identities.
+- [x] Prepared meshes share one render pass and depth test. The picker agrees with the rendered overlap test.
+- [x] The lab highlights the picked cube. Mac click and simulator touch both select a mesh.
+
+[Scene graph and picking evidence](../docs/evidence/programmable-scene.md#scene-graph-and-picking)
+
+## FF-17 — Load and animate textured assets
+
+- [x] Image loading produces oriented sRGB textures with a defined UV and
+  alpha convention.
+- [x] OBJ and glTF import return indexed triangle geometry. Both assets
+  render with textures in the Mac lab.
+- [x] Transform tracks target stable scene identities and interpolate a
+  looping graph animation in the asset fixture.
+
+[Asset fixture evidence](../docs/evidence/programmable-scene.md#asset-and-material-fixtures)
+
+## FF-18 — Add directional shadows and physically based shading
+
+- [x] The lab renders a scene with a directional depth map and verifies
+  actual caster-to-receiver visibility in GPU readback.
+- [x] Textured metallic-roughness shading renders on the Mac. GPU readback
+  verifies material parameter response and premultiplied alpha.
+
+[Material fixture evidence](../docs/evidence/programmable-scene.md#asset-and-material-fixtures)
